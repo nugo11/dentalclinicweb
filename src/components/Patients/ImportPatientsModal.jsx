@@ -387,7 +387,7 @@ const ImportPatientsModal = ({ isOpen, onClose, currentCount = 0, maxPatients = 
                       </div>
                       <p className="text-sm font-black text-text-main">{selectedFile.name}</p>
                       <p className="text-[10px] font-bold text-text-muted uppercase tracking-wider">
-                        სხვა ფაილის ასარჩევად დააჭირეთ ან გადმოათრიეთ აქ
+                        სხვა ფაილის ასარჩევად დააჭირეთ აქ
                       </p>
                     </div>
                   ) : (
@@ -396,7 +396,7 @@ const ImportPatientsModal = ({ isOpen, onClose, currentCount = 0, maxPatients = 
                         <Upload size={22} />
                       </div>
                       <p className="text-xs font-black text-text-main uppercase tracking-wider">
-                        აირჩიეთ ან გადმოათრიეთ .xlsx ფაილი
+                        აირჩიეთ .xlsx ფაილი
                       </p>
                       <p className="text-[10px] font-bold text-text-muted">
                         მაქსიმალური ზომა: 5 MB • მაქსიმუმ 1000 ჩანაწერი

@@ -23,7 +23,8 @@ import {
   User,
   X,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  ArrowUpDown
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { generateForm100 } from "../../utils/generateForm100";
@@ -42,6 +43,7 @@ const PatientsTable = ({ externalSearch = "", onCountChange, onLoadingChange }) 
   const [searchTerm, setSearchTerm] = useState(externalSearch);
   const [prevExternalSearch, setPrevExternalSearch] = useState(externalSearch);
   const [currentPage, setCurrentPage] = useState(1);
+  const [sortBy, setSortBy] = useState("name_asc");
   const patientsPerPage = 20;
 
   if (externalSearch !== prevExternalSearch) {
@@ -144,10 +146,26 @@ const PatientsTable = ({ externalSearch = "", onCountChange, onLoadingChange }) 
     return nameMatch || idMatch || phoneMatch || emailMatch || numberMatch;
   });
 
+  const sortedPatients = [...filteredPatients].sort((a, b) => {
+    if (sortBy === "name_asc") {
+      return (a.fullName || "").trim().localeCompare((b.fullName || "").trim(), "ka", { sensitivity: "base" });
+    }
+    if (sortBy === "name_desc") {
+      return (b.fullName || "").trim().localeCompare((a.fullName || "").trim(), "ka", { sensitivity: "base" });
+    }
+    if (sortBy === "number_asc") {
+      return (a.orderNumber || 0) - (b.orderNumber || 0);
+    }
+    if (sortBy === "number_desc") {
+      return (b.orderNumber || 0) - (a.orderNumber || 0);
+    }
+    return 0;
+  });
+
   const indexOfLastPatient = currentPage * patientsPerPage;
   const indexOfFirstPatient = indexOfLastPatient - patientsPerPage;
-  const currentPatients = filteredPatients.slice(indexOfFirstPatient, indexOfLastPatient);
-  const totalPages = Math.ceil(filteredPatients.length / patientsPerPage);
+  const currentPatients = sortedPatients.slice(indexOfFirstPatient, indexOfLastPatient);
+  const totalPages = Math.ceil(sortedPatients.length / patientsPerPage);
 
   const paginate = (pageNumber) => {
     setCurrentPage(pageNumber);
@@ -259,6 +277,28 @@ const PatientsTable = ({ externalSearch = "", onCountChange, onLoadingChange }) 
             className="w-full pl-12 pr-4 py-3.5 md:py-4 bg-surface-soft rounded-2xl outline-none font-bold text-sm text-text-main focus:bg-surface focus:border-brand-purple border-2 border-transparent transition-all"
           />
         </div>
+
+        <div className="flex items-center gap-2.5 w-full sm:w-auto">
+          <div className="relative flex-1 sm:flex-none">
+            <ArrowUpDown
+              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-brand-purple pointer-events-none"
+              size={15}
+            />
+            <select
+              value={sortBy}
+              onChange={(e) => {
+                setSortBy(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="w-full sm:w-auto pl-10 pr-8 py-3.5 md:py-4 bg-surface-soft rounded-2xl outline-none font-black text-xs text-text-main focus:bg-surface focus:border-brand-purple border-2 border-transparent transition-all cursor-pointer"
+            >
+              <option value="name_asc">სახელით (ა - ჰ)</option>
+              <option value="name_desc">სახელით (ჰ - ა)</option>
+              <option value="number_asc">ნომრით (1 - ბოლო)</option>
+              <option value="number_desc">ნომრით (ბოლო - 1)</option>
+            </select>
+          </div>
+        </div>
       </div>
 
       {/* Desktop Table View */}
@@ -266,11 +306,33 @@ const PatientsTable = ({ externalSearch = "", onCountChange, onLoadingChange }) 
         <table className="w-full text-left min-w-[1000px]">
           <thead className="bg-surface-soft/50 sticky top-0 z-10 backdrop-blur-md">
             <tr>
-              <th className="py-5 pl-8 pr-4 text-[10px] font-black text-text-muted uppercase tracking-widest border-b border-border-main w-20">
-                №
+              <th
+                onClick={() => {
+                  setSortBy((prev) => (prev === "number_asc" ? "number_desc" : "number_asc"));
+                  setCurrentPage(1);
+                }}
+                className={`py-5 pl-8 pr-4 text-[10px] font-black uppercase tracking-widest border-b border-border-main w-24 cursor-pointer select-none transition-colors hover:text-brand-purple ${
+                  sortBy.startsWith("number_") ? "text-brand-purple" : "text-text-muted"
+                }`}
+                title="სორტირება ნომრით"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  № <ArrowUpDown size={11} />
+                </span>
               </th>
-              <th className="py-5 px-8 text-[10px] font-black text-text-muted uppercase tracking-widest border-b border-border-main">
-                პაციენტის ბარათი
+              <th
+                onClick={() => {
+                  setSortBy((prev) => (prev === "name_asc" ? "name_desc" : "name_asc"));
+                  setCurrentPage(1);
+                }}
+                className={`py-5 px-8 text-[10px] font-black uppercase tracking-widest border-b border-border-main cursor-pointer select-none transition-colors hover:text-brand-purple ${
+                  sortBy.startsWith("name_") ? "text-brand-purple" : "text-text-muted"
+                }`}
+                title="სორტირება სახელით (ალფავიტი)"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  პაციენტის ბარათი <ArrowUpDown size={11} />
+                </span>
               </th>
               <th className="py-5 px-8 text-[10px] font-black text-text-muted uppercase tracking-widest border-b border-border-main">
                 კონტაქტი
