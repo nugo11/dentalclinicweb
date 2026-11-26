@@ -22,6 +22,7 @@ const AddPatientSlideOver = ({ isOpen, onClose, currentCount }) => {
   const [formData, setFormData] = useState({
     fullName: '',
     personalId: '',
+    isForeignCitizen: false,
     phone: '',
     email: '',
     birthDate: '',
@@ -60,7 +61,7 @@ const AddPatientSlideOver = ({ isOpen, onClose, currentCount }) => {
       errors.actualResidenceAddress = "ფაქტობრივი მისამართი სავალდებულოა";
     }
 
-    if (formData.personalId && formData.personalId.replace(/\D/g, '').length !== 11) {
+    if (!formData.isForeignCitizen && formData.personalId && formData.personalId.replace(/\D/g, '').length !== 11) {
       errors.personalId = "პირადი ნომერი უნდა შედგებოდეს 11 ციფრისგან";
     }
 
@@ -92,13 +93,16 @@ const AddPatientSlideOver = ({ isOpen, onClose, currentCount }) => {
       if (!user) throw new Error("ავტორიზაცია საჭიროა");
       const clinicId = userData?.clinicId || user.uid;
 
+      const normalizedPid = formData.personalId
+        ? (formData.isForeignCitizen ? formData.personalId.trim() : formData.personalId.replace(/\D/g, ''))
+        : '';
+
       // შევამოწმოთ უნიკალურია თუ არა პირადი ნომერი ამ კლინიკაში
-      if (formData.personalId) {
-        const cleanPid = formData.personalId.replace(/\D/g, '');
+      if (normalizedPid) {
         const pidQuery = query(
           collection(db, "patients"),
           where("clinicId", "==", clinicId),
-          where("personalId", "==", cleanPid)
+          where("personalId", "==", normalizedPid)
         );
         const pidSnap = await getDocs(pidQuery);
         if (!pidSnap.empty) {
@@ -112,7 +116,8 @@ const AddPatientSlideOver = ({ isOpen, onClose, currentCount }) => {
       const newPatient = await addDoc(collection(db, "patients"), {
         ...formData,
         fullName: formData.fullName.trim(),
-        personalId: formData.personalId ? formData.personalId.replace(/\D/g, '') : '',
+        personalId: normalizedPid,
+        isForeignCitizen: Boolean(formData.isForeignCitizen),
         clinicId,
         createdAt: serverTimestamp(),
         lastVisit: null,
@@ -125,7 +130,7 @@ const AddPatientSlideOver = ({ isOpen, onClose, currentCount }) => {
 
       onClose();
       setFormData({ 
-        fullName: '', personalId: '', phone: '', email: '', 
+        fullName: '', personalId: '', isForeignCitizen: false, phone: '', email: '', 
         birthDate: '', gender: 'not_specified', bloodGroup: '', 
         allergies: '', chronicDiseases: '', importantNote: '',
         actualRegion: '', actualResidenceAddress: ''
@@ -185,17 +190,44 @@ const AddPatientSlideOver = ({ isOpen, onClose, currentCount }) => {
                   }}
                 />
 
+                <label className="flex items-start gap-3 p-3.5 bg-surface-soft rounded-2xl border border-border-main cursor-pointer hover:border-brand-purple/40 transition-all select-none">
+                  <input
+                    type="checkbox"
+                    checked={formData.isForeignCitizen}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setFormData(prev => ({
+                        ...prev,
+                        isForeignCitizen: checked,
+                        personalId: checked ? prev.personalId : prev.personalId.replace(/\D/g, '').slice(0, 11)
+                      }));
+                      if (formErrors.personalId) {
+                        setFormErrors(prev => ({ ...prev, personalId: undefined }));
+                      }
+                    }}
+                    className="mt-0.5 w-4 h-4 rounded accent-brand-purple cursor-pointer shrink-0"
+                  />
+                  <div>
+                    <span className="text-xs font-black text-text-main block">
+                      უცხო ქვეყნის მოქალაქე
+                    </span>
+                    <span className="text-[10px] font-bold text-text-muted block mt-0.5">
+                      მონიშნეთ პირადი / პასპორტის ნომრის 11-ნიშნა ლიმიტის მოსახსნელად
+                    </span>
+                  </div>
+                </label>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
                   <FormInput 
-                    label="პირადი ნომერი (11 ნიშნა)" 
+                    label={formData.isForeignCitizen ? "პასპორტის / პირადი ნომერი" : "პირადი ნომერი (11 ნიშნა)"}
                     icon={BadgeInfo} 
-                    maxLength={11} 
-                    placeholder="010XXXXXXXX"
+                    maxLength={formData.isForeignCitizen ? undefined : 11} 
+                    placeholder={formData.isForeignCitizen ? "მაგ: AB1234567" : "010XXXXXXXX"}
                     value={formData.personalId}
                     error={formErrors.personalId}
                     onChange={val => {
-                      const clean = val.replace(/\D/g, '');
-                      setFormData({...formData, personalId: clean});
+                      const nextVal = formData.isForeignCitizen ? val : val.replace(/\D/g, '');
+                      setFormData({...formData, personalId: nextVal});
                       if (formErrors.personalId) setFormErrors(prev => ({ ...prev, personalId: undefined }));
                     }}
                   />

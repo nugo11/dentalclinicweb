@@ -113,7 +113,7 @@ const PatientProfile = () => {
       errors.fullName = "სრული სახელი სავალდებულოა";
     }
 
-    if (patientData?.personalId && patientData.personalId.replace(/\D/g, '').length !== 11) {
+    if (!patientData?.isForeignCitizen && patientData?.personalId && patientData.personalId.replace(/\D/g, '').length !== 11) {
       errors.personalId = "პირადი ნომერი უნდა შედგებოდეს 11 ციფრისგან";
     }
 
@@ -149,7 +149,12 @@ const PatientProfile = () => {
         ...patientData,
         chronicDiseases: patientData.chronicDiseases ?? patientData.diseases ?? "",
         fullName: patientData.fullName.trim(),
-        personalId: isDoctor && originalPatientData ? (originalPatientData.personalId || "") : (patientData.personalId ? patientData.personalId.replace(/\D/g, '') : ""),
+        isForeignCitizen: isDoctor && originalPatientData ? Boolean(originalPatientData.isForeignCitizen) : Boolean(patientData.isForeignCitizen),
+        personalId: isDoctor && originalPatientData
+          ? (originalPatientData.personalId || "")
+          : (patientData.personalId
+              ? (patientData.isForeignCitizen ? patientData.personalId.trim() : patientData.personalId.replace(/\D/g, ''))
+              : ""),
         phone: isDoctor && originalPatientData ? (originalPatientData.phone || "") : (patientData.phone ? formatPhone(patientData.phone) : ""),
         email: isDoctor && originalPatientData ? (originalPatientData.email || "") : (patientData.email || ""),
         actualRegion: isDoctor && originalPatientData ? (originalPatientData.actualRegion || "") : (patientData.actualRegion || ""),
@@ -334,20 +339,39 @@ const PatientProfile = () => {
                 )}
                 <div className="flex flex-wrap gap-3 justify-center md:justify-start items-center">
                   {isEditing && !isDoctor ? (
-                    <div className="flex flex-col">
-                      <input 
-                        type="text"
-                        maxLength={11}
-                        placeholder="11 ციფრი"
-                        value={patientData.personalId || ""}
-                        onChange={e => {
-                          const clean = e.target.value.replace(/\D/g, '');
-                          setPatientData({...patientData, personalId: clean});
-                          if (editErrors.personalId) setEditErrors(prev => ({...prev, personalId: undefined}));
-                        }}
-                        className={`px-4 py-2 bg-surface-soft rounded-xl text-[10px] font-black uppercase tracking-widest border outline-none w-36 ${editErrors.personalId ? 'border-red-500 bg-red-500/10 text-red-500' : 'border-brand-purple/20 text-brand-purple'}`}
-                      />
-                      {editErrors.personalId && <span className="text-[9px] font-bold text-red-500 mt-1">{editErrors.personalId}</span>}
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input 
+                          type="text"
+                          maxLength={patientData.isForeignCitizen ? undefined : 11}
+                          placeholder={patientData.isForeignCitizen ? "პასპორტი / ID" : "11 ციფრი"}
+                          value={patientData.personalId || ""}
+                          onChange={e => {
+                            const nextVal = patientData.isForeignCitizen ? e.target.value : e.target.value.replace(/\D/g, '');
+                            setPatientData({...patientData, personalId: nextVal});
+                            if (editErrors.personalId) setEditErrors(prev => ({...prev, personalId: undefined}));
+                          }}
+                          className={`px-4 py-2 bg-surface-soft rounded-xl text-[10px] font-black uppercase tracking-widest border outline-none w-40 ${editErrors.personalId ? 'border-red-500 bg-red-500/10 text-red-500' : 'border-brand-purple/20 text-brand-purple'}`}
+                        />
+                        <label className="flex items-center gap-1.5 px-3 py-2 bg-surface-soft rounded-xl border border-border-main cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(patientData.isForeignCitizen)}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setPatientData(prev => ({
+                                ...prev,
+                                isForeignCitizen: checked,
+                                personalId: checked ? (prev.personalId || "") : (prev.personalId || "").replace(/\D/g, '').slice(0, 11)
+                              }));
+                              if (editErrors.personalId) setEditErrors(prev => ({...prev, personalId: undefined}));
+                            }}
+                            className="w-3.5 h-3.5 rounded accent-brand-purple cursor-pointer"
+                          />
+                          <span className="text-[10px] font-black text-text-muted">უცხო ქვეყნის მოქალაქე</span>
+                        </label>
+                      </div>
+                      {editErrors.personalId && <span className="text-[9px] font-bold text-red-500 mt-0.5">{editErrors.personalId}</span>}
                     </div>
                   ) : (
                     <span className="px-4 py-2 bg-surface-soft rounded-xl text-[10px] font-black uppercase text-text-muted tracking-widest border border-border-main italic">

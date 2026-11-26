@@ -107,8 +107,10 @@ const PatientsTable = ({ externalSearch = "", onCountChange, onLoadingChange }) 
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
-        const patientsData = snapshot.docs.map((doc) => ({
+        const total = snapshot.docs.length;
+        const patientsData = snapshot.docs.map((doc, idx) => ({
           id: doc.id,
+          orderNumber: total - idx,
           ...doc.data(),
         }));
         setPatients(patientsData);
@@ -129,13 +131,17 @@ const PatientsTable = ({ externalSearch = "", onCountChange, onLoadingChange }) 
   }, [userData?.clinicId]);
 
   const cleanSearchDigits = searchTerm.replace(/\D/g, '');
+  const trimmedSearch = searchTerm.trim();
+  const numQuery = trimmedSearch.replace(/^#/, '');
   const filteredPatients = patients.filter((p) => {
-    if (!searchTerm.trim()) return true;
-    const nameMatch = (p.fullName || "").toLowerCase().includes(searchTerm.toLowerCase());
-    const idMatch = cleanSearchDigits ? p.personalId?.replace(/\D/g, '').includes(cleanSearchDigits) : false;
+    if (!trimmedSearch) return true;
+    const nameMatch = (p.fullName || "").toLowerCase().includes(trimmedSearch.toLowerCase());
+    const idTextMatch = (p.personalId || "").toLowerCase().includes(trimmedSearch.toLowerCase());
+    const idMatch = idTextMatch || (cleanSearchDigits ? p.personalId?.replace(/\D/g, '').includes(cleanSearchDigits) : false);
     const phoneMatch = cleanSearchDigits ? (p.phone || "").replace(/\D/g, '').includes(cleanSearchDigits) : false;
-    const emailMatch = (p.email || "").toLowerCase().includes(searchTerm.toLowerCase());
-    return nameMatch || idMatch || phoneMatch || emailMatch;
+    const emailMatch = (p.email || "").toLowerCase().includes(trimmedSearch.toLowerCase());
+    const numberMatch = /^\d+$/.test(numQuery) && String(p.orderNumber) === numQuery;
+    return nameMatch || idMatch || phoneMatch || emailMatch || numberMatch;
   });
 
   const indexOfLastPatient = currentPage * patientsPerPage;
@@ -260,6 +266,9 @@ const PatientsTable = ({ externalSearch = "", onCountChange, onLoadingChange }) 
         <table className="w-full text-left min-w-[1000px]">
           <thead className="bg-surface-soft/50 sticky top-0 z-10 backdrop-blur-md">
             <tr>
+              <th className="py-5 pl-8 pr-4 text-[10px] font-black text-text-muted uppercase tracking-widest border-b border-border-main w-20">
+                №
+              </th>
               <th className="py-5 px-8 text-[10px] font-black text-text-muted uppercase tracking-widest border-b border-border-main">
                 პაციენტის ბარათი
               </th>
@@ -284,6 +293,11 @@ const PatientsTable = ({ externalSearch = "", onCountChange, onLoadingChange }) 
                   key={patient.id}
                   className="group hover:bg-surface-soft/80 transition-all cursor-default"
                 >
+                  <td className="py-6 pl-8 pr-4 whitespace-nowrap">
+                    <span className="inline-flex items-center justify-center min-w-[36px] h-8 px-2.5 rounded-xl bg-surface-soft border border-border-main text-xs font-black text-brand-purple">
+                      #{patient.orderNumber}
+                    </span>
+                  </td>
                   <td className="py-6 px-8">
                     <div className="flex items-center gap-4">
                       <div className="w-12 h-12 rounded-2xl bg-brand-purple/5 text-brand-purple flex items-center justify-center font-black group-hover:bg-brand-purple group-hover:text-white transition-all shadow-sm shrink-0">
@@ -359,7 +373,7 @@ const PatientsTable = ({ externalSearch = "", onCountChange, onLoadingChange }) 
               ))
             ) : (
               <tr>
-                <td colSpan="5" className="py-20 text-center">
+                <td colSpan="6" className="py-20 text-center">
                   <div className="flex flex-col items-center gap-2 opacity-30">
                     <UserCircle2 size={48} />
                     <p className="font-black uppercase text-xs tracking-[0.2em]">
@@ -384,7 +398,12 @@ const PatientsTable = ({ externalSearch = "", onCountChange, onLoadingChange }) 
                     {(patient.fullName || "?")[0]}
                   </div>
                   <div>
-                    <h4 className="font-black text-text-main text-sm leading-snug">{patient.fullName || "უცნობი პაციენტი"}</h4>
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-lg bg-brand-purple/10 text-brand-purple text-[10px] font-black">
+                        #{patient.orderNumber}
+                      </span>
+                      <h4 className="font-black text-text-main text-sm leading-snug">{patient.fullName || "უცნობი პაციენტი"}</h4>
+                    </div>
                     <p className="text-[10px] text-text-muted font-bold uppercase tracking-wider mt-0.5">
                       ID: {patient.personalId || "N/A"}
                     </p>
