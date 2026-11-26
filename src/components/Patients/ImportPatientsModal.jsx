@@ -105,7 +105,7 @@ const ImportPatientsModal = ({ isOpen, onClose, currentCount = 0, maxPatients = 
       );
       const existingPersonalIds = new Set();
       existingSnap.docs.forEach((d) => {
-        const pid = String(d.data()?.personalId || "").replace(/\D/g, "");
+        const pid = String(d.data()?.personalId || "").trim().toLowerCase();
         if (pid) existingPersonalIds.add(pid);
       });
 
@@ -477,6 +477,14 @@ const ImportPatientsModal = ({ isOpen, onClose, currentCount = 0, maxPatients = 
                           </p>
                           <p className="text-xs font-bold text-text-main">
                             მზადაა იმპორტისთვის: {validationResult.validPatients.length} პაციენტი
+                            {(() => {
+                              const foreignCount = validationResult.validPatients.filter(
+                                (p) => p.isForeignCitizen
+                              ).length;
+                              return foreignCount > 0
+                                ? ` (მათ შორის ${foreignCount} უცხო ქვეყნის მოქალაქე)`
+                                : "";
+                            })()}
                           </p>
                         </div>
                       </div>
@@ -526,7 +534,14 @@ const ImportPatientsModal = ({ isOpen, onClose, currentCount = 0, maxPatients = 
                                   {p.phone}
                                 </td>
                                 <td className="py-2.5 px-4 font-bold text-text-muted">
-                                  {p.personalId || "—"}
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span>{p.personalId || "—"}</span>
+                                    {p.isForeignCitizen && (
+                                      <span className="px-2 py-0.5 rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 text-[9px] font-black uppercase">
+                                        უცხოელი
+                                      </span>
+                                    )}
+                                  </div>
                                 </td>
                                 <td className="py-2.5 px-4 font-bold text-text-muted truncate max-w-[220px]">
                                   {p.actualRegion}, {p.actualResidenceAddress}

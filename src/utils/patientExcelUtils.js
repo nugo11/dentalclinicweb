@@ -40,10 +40,11 @@ export const PATIENT_EXCEL_COLUMNS = [
   },
   {
     key: "personalId",
-    header: "პირადი ნომერი (11 ნიშნა)",
+    header: "პირადი / პასპორტის ნომერი",
     required: false,
-    width: 24,
-    formatDesc: "ზუსტად 11 ციფრი (სასურველია Text ფორმატი, რათა 0 არ წაიშალოს)",
+    width: 28,
+    formatDesc:
+      "11-ნიშნა ციფრი (საქართველოს მოქალაქე) ან ნებისმიერი პასპორტის/დოკუმენტის ნომერი (ავტომატურად მოინიშნება უცხო ქვეყნის მოქალაქედ)",
     example: "01001012345",
   },
   {
@@ -123,7 +124,17 @@ const HEADER_ALIASES = {
     "actualresidenceaddress",
     "address",
   ],
-  personalId: ["პირადი ნომერი", "პ/ნ", "personalid", "personal id", "id"],
+  personalId: [
+    "პირადი / პასპორტის ნომერი",
+    "პირადი ნომერი",
+    "პასპორტის ნომერი",
+    "პასპორტი",
+    "პ/ნ",
+    "personalid",
+    "personal id",
+    "passport",
+    "id",
+  ],
   birthDate: ["დაბადების თარიღი", "დაბ. თარიღი", "birthdate", "birth date", "dob"],
   email: ["ელ-ფოსტა", "ელ.ფოსტა", "ელფოსტა", "ფოსტა", "email", "e-mail"],
   gender: ["სქესი", "gender", "sex"],
@@ -562,32 +573,33 @@ export const parseAndValidatePatientExcel = async (file, existingPersonalIds = n
       });
     }
 
-    // 5. personalId (optional, 11 digits & unique)
-    const rawPid = cellToString(getVal(cells, "personalId")).replace(/[\s-]/g, "");
+    // 5. personalId (optional; 11 digits = Georgian citizen, any other ID/passport = auto foreign citizen)
+    const rawPidOriginal = cellToString(getVal(cells, "personalId"));
+    const compactPid = rawPidOriginal.replace(/\s+/g, "");
     let personalId = "";
-    if (rawPid) {
-      if (!/^\d{11}$/.test(rawPid)) {
+    let isForeignCitizen = false;
+    if (compactPid) {
+      const strippedDashes = compactPid.replace(/-/g, "");
+      const isStandardGeorgianId = /^\d{11}$/.test(strippedDashes);
+      const finalPid = isStandardGeorgianId ? strippedDashes : rawPidOriginal.trim();
+      const dedupeKey = finalPid.toLowerCase();
+
+      if (seenPersonalIds.has(dedupeKey)) {
         rowErrors.push({
           rowNumber,
-          field: "პირადი ნომერი",
-          message:
-            "პირადი ნომერი უნდა შედგებოდეს 11 ციფრისგან (0-ით დაწყებულ ნომერზე გამოიყენეთ Text ფორმატი)",
+          field: "პირადი / პასპორტის ნომერი",
+          message: `ნომერი დუბლირებულია ფაილში (იხ. სტრიქონი #${seenPersonalIds.get(dedupeKey)})`,
         });
-      } else if (seenPersonalIds.has(rawPid)) {
+      } else if (existingPersonalIds.has(dedupeKey)) {
         rowErrors.push({
           rowNumber,
-          field: "პირადი ნომერი",
-          message: `პირადი ნომერი დუბლირებულია ფაილში (იხ. სტრიქონი #${seenPersonalIds.get(rawPid)})`,
-        });
-      } else if (existingPersonalIds.has(rawPid)) {
-        rowErrors.push({
-          rowNumber,
-          field: "პირადი ნომერი",
-          message: "პაციენტი ამ პირადი ნომრით უკვე რეგისტრირებულია ბაზაში",
+          field: "პირადი / პასპორტის ნომერი",
+          message: "პაციენტი ამ პირადი / პასპორტის ნომრით უკვე რეგისტრირებულია ბაზაში",
         });
       } else {
-        personalId = rawPid;
-        seenPersonalIds.set(rawPid, rowNumber);
+        personalId = finalPid;
+        isForeignCitizen = !isStandardGeorgianId;
+        seenPersonalIds.set(dedupeKey, rowNumber);
       }
     }
 
@@ -644,6 +656,7 @@ export const parseAndValidatePatientExcel = async (file, existingPersonalIds = n
       actualRegion,
       actualResidenceAddress,
       personalId,
+      isForeignCitizen,
       birthDate: birthDateRes.value,
       email: rawEmail,
       gender: mappedGender,

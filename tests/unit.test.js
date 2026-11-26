@@ -94,14 +94,21 @@ test("patientExcelUtils validates rows, skips sample row, and enforces all-or-no
     headers,
     ["მაგ: გიორგი მაისურაძე", "595 12 34 56", "თბილისი", "ჭავჭავაძე 1", "01001012345", "1990-05-15", "g@a.ge", "მამრობითი", "O+", "", "", ""],
     ["ნინო კაპანაძე", "599123456", "ბათუმი", "რუსთაველის 5", "01024056789", "15.05.1992", "Nino@Test.GE", "მდედრობითი", "A+", "პენიცილინი", "ასთმა", "შენიშვნა"],
+    ["John Smith", "598112233", "თბილისი", "პეკინის 10", "AB1234567", "1988-03-20", "john@test.com", "male", "O+", "", "", ""],
+    ["Maria Lopez", "597112233", "თბილისი", "ვაჟას 2", "123456789", "", "", "female", "", "", "", ""],
   ]);
 
   const validRes = await parseAndValidatePatientExcel(validFile, new Set(["11111111111"]));
   assert.equal(validRes.fileError, null);
   assert.equal(validRes.skippedSampleRow, true);
-  assert.equal(validRes.validPatients.length, 1);
+  assert.equal(validRes.validPatients.length, 3);
   assert.equal(validRes.validPatients[0].phone, "599 12 34 56");
   assert.equal(validRes.validPatients[0].birthDate, "1992-05-15");
+  assert.equal(validRes.validPatients[0].isForeignCitizen, false);
+  assert.equal(validRes.validPatients[1].personalId, "AB1234567");
+  assert.equal(validRes.validPatients[1].isForeignCitizen, true);
+  assert.equal(validRes.validPatients[2].personalId, "123456789");
+  assert.equal(validRes.validPatients[2].isForeignCitizen, true);
 
   const invalidFile = await makeXlsxFile("invalid.xlsx", [
     headers,
