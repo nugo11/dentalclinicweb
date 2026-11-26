@@ -14,9 +14,11 @@ import {
   PieChart,
   Wallet,
   Settings,
+  ShieldCheck,
 } from "lucide-react";
 import ServiceSettingsSlideOver from "../components/Finance/ServiceSettingsSlideOver";
 import { generateInvoice } from "../utils/generateInvoice";
+import { getPendingInsuranceAmount } from "../utils/billingUtils";
 
 const Finance = () => {
   const { userData, clinicData: dbClinicData } = useAuth();
@@ -44,13 +46,15 @@ const Finance = () => {
         if (item.isExternal) return; // არ ვითვლით სხვა კლინიკის ვიზიტებს
 
         const price = Number(item.price || 0);
-        const amountPaid = Number(item.paidAmount || 0);
+        const amountPaid = Number(item.paidAmount !== undefined ? item.paidAmount : price);
+        const pendingInsurance = getPendingInsuranceAmount(item);
+        const debtAmount = Number(item.debtAmount || 0);
         const materialCost = Number(item.materialCost || 0); // საწყობის ხარჯი
         const vatAmount = item.vatAmount !== undefined 
           ? Number(item.vatAmount || 0) 
           : (item.applyVat ? (price * 0.18) : 0);
 
-        data.push({ id: doc.id, ...item, price, amountPaid, materialCost, vatAmount });
+        data.push({ id: doc.id, ...item, price, amountPaid, pendingInsurance, debtAmount, materialCost, vatAmount });
       });
 
       setTransactions(data.sort((a, b) => new Date(b.finalizedAt) - new Date(a.finalizedAt)));
@@ -81,12 +85,14 @@ const Finance = () => {
   const stats = useMemo(() => {
     let total = 0,
         paid = 0,
+        pendingInsurance = 0,
         totalVat = 0,
         materialExpenses = 0;
 
     transactions.forEach((item) => {
       total += item.price;
       paid += item.amountPaid;
+      pendingInsurance += item.pendingInsurance || 0;
       materialExpenses += item.materialCost;
       totalVat += item.vatAmount;
     });
@@ -94,6 +100,7 @@ const Finance = () => {
     return {
       total,
       paid,
+      pendingInsurance,
       vat: totalVat,
       materialExpenses,
       generalExpenses,
@@ -136,14 +143,29 @@ const Finance = () => {
               </button>
             </div>
 
-            {/* Stats Grid - 5 Cards for complete insight */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-6">
+            {/* Stats Grid - 6 Cards (2x3) for complete insight */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
               <StatCard
                 title="მთლიანი დარიცხვა"
                 amount={stats.total}
                 icon={DollarSign}
                 color="text-brand-purple"
                 bg="bg-brand-purple/5"
+              />
+              <StatCard
+                title="სადაზღვევოდან მისაღები"
+                amount={stats.pendingInsurance}
+                icon={ShieldCheck}
+                color="text-blue-500"
+                bg="bg-blue-500/10"
+              />
+              <StatCard
+                title="წმინდა მოგება"
+                amount={stats.netProfit}
+                icon={Wallet}
+                color="text-emerald-500"
+                bg="bg-emerald-500/10"
+                highlight={true}
               />
               <StatCard
                 title="მასალების ხარჯი"
@@ -165,14 +187,6 @@ const Finance = () => {
                 icon={Tag}
                 color="text-amber-500"
                 bg="bg-amber-500/10"
-              />
-              <StatCard
-                title="წმინდა მოგება"
-                amount={stats.netProfit}
-                icon={Wallet}
-                color="text-emerald-500"
-                bg="bg-emerald-500/10"
-                highlight={true}
               />
             </div>
 
@@ -225,7 +239,19 @@ const Finance = () => {
                             </span>
                         </td>
                         <td className="p-6">
-                          <span className="font-black text-emerald-500">+{t.amountPaid} ₾</span>
+                          <div className="flex flex-col">
+                            <span className="font-black text-emerald-500">+{t.amountPaid.toFixed(2)} ₾</span>
+                            {t.pendingInsurance > 0 && (
+                              <span className="text-[10px] font-bold text-blue-500 mt-0.5">
+                                დაზღვ. მოლოდინში: {t.pendingInsurance.toFixed(2)} ₾
+                              </span>
+                            )}
+                            {t.debtAmount > 0 && (
+                              <span className="text-[10px] font-bold text-amber-500 mt-0.5">
+                                ვალი: {t.debtAmount.toFixed(2)} ₾
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="p-6 text-right">
                           <button

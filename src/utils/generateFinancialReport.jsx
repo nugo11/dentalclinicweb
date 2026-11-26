@@ -1,5 +1,6 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { getPendingInsuranceAmount } from './billingUtils';
 
 export const generateFinancialReport = async (data, dateFrom, dateTo, clinicData) => {
   try {
@@ -31,10 +32,24 @@ export const generateFinancialReport = async (data, dateFrom, dateTo, clinicData
     doc.text(`შექმნილია: ${new Date().toLocaleString('ka-GE')}`, pageWidth - 14, 30, { align: 'right' });
 
     // --- 3. შეჯამება (Summary) ---
-    const totalRevenue = data.reduce((sum, item) => sum + Number(item.price || 0), 0);
-    const cashTotal = data.filter(i => i.paymentMethod === 'cash').reduce((sum, item) => sum + Number(item.price || 0), 0);
-    const cardTotal = data.filter(i => i.paymentMethod === 'card').reduce((sum, item) => sum + Number(item.price || 0), 0);
-    const transferTotal = data.filter(i => i.paymentMethod === 'transfer').reduce((sum, item) => sum + Number(item.price || 0), 0);
+    const getPatientPaid = (item) => {
+      if (item.patientPaidAmount !== undefined) return Number(item.patientPaidAmount || 0);
+      if (item.paidAmount !== undefined) return Number(item.paidAmount || 0);
+      return Number(item.price || 0);
+    };
+
+    const totalBilled = data.reduce((sum, item) => sum + Number(item.price || 0), 0);
+    const totalReceived = data.reduce(
+      (sum, item) => sum + Number(item.paidAmount !== undefined ? item.paidAmount : item.price || 0),
+      0
+    );
+    const pendingInsuranceTotal = data.reduce((sum, item) => sum + getPendingInsuranceAmount(item), 0);
+    const insuranceReceivedTotal = data.reduce((sum, item) => sum + Number(item.insuranceReceivedAmount || 0), 0);
+    const cashTotal = data.filter(i => i.paymentMethod === 'cash').reduce((sum, item) => sum + getPatientPaid(item), 0);
+    const cardTotal = data.filter(i => i.paymentMethod === 'card').reduce((sum, item) => sum + getPatientPaid(item), 0);
+    const transferTotal =
+      data.filter(i => i.paymentMethod === 'transfer').reduce((sum, item) => sum + getPatientPaid(item), 0) +
+      insuranceReceivedTotal;
 
     doc.setTextColor(40, 44, 101);
     doc.setFontSize(12);
@@ -43,10 +58,12 @@ export const generateFinancialReport = async (data, dateFrom, dateTo, clinicData
     autoTable(doc, {
       startY: 60,
       body: [
-        ["ნაღდი ანგარიშსწორება", `${cashTotal.toFixed(2)} ₾`],
-        ["ბარათით გადახდა", `${cardTotal.toFixed(2)} ₾`],
-        ["საბანკო გადმორიცხვა", `${transferTotal.toFixed(2)} ₾`],
-        ["ჯამური შემოსავალი", `${totalRevenue.toFixed(2)} ₾`]
+        ["ნაღდი ანგარიშსწორება (პაციენტები)", `${cashTotal.toFixed(2)} ₾`],
+        ["ბარათით გადახდა (პაციენტები)", `${cardTotal.toFixed(2)} ₾`],
+        ["საბანკო გადმორიცხვა (მ.შ. სადაზღვევო)", `${transferTotal.toFixed(2)} ₾`],
+        ["სადაზღვევოდან მისაღები (მოლოდინში)", `${pendingInsuranceTotal.toFixed(2)} ₾`],
+        ["ფაქტობრივად მიღებული შემოსავალი", `${totalReceived.toFixed(2)} ₾`],
+        ["ჯამური დარიცხვა", `${totalBilled.toFixed(2)} ₾`]
       ],
       theme: 'plain',
       styles: { font: "Geofont", fontSize: 10 },

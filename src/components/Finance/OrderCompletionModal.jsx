@@ -32,8 +32,9 @@ import { logActivity } from "../../utils/activityLogger";
 import { sendPlannedAmbulatory, replacePlannedAmbulatory, sendCalculation } from "../../ehr-integration/ehrSoapClient";
 import { validateForEHR, EHRValidationError } from "../../ehr-integration/ehrValidationGuard";
 import { getClinicEhrCredentials } from "../../utils/ehrCredentials";
-import { HeartPulse } from "lucide-react"; // HeartPulse for UI
+import { HeartPulse, ShieldCheck } from "lucide-react"; // HeartPulse & ShieldCheck for UI
 import useLockBodyScroll from "../../hooks/useLockBodyScroll";
+import { calculateOrderBilling } from "../../utils/billingUtils";
 
 const OrderCompletionModal = ({ isOpen, onClose, orderData }) => {
   useLockBodyScroll(isOpen);
@@ -60,6 +61,7 @@ const OrderCompletionModal = ({ isOpen, onClose, orderData }) => {
   const [paymentMethod, setPaymentMethod] = useState("cash"); // cash, card, transfer
   const [payerType, setPayerType] = useState("personal"); // personal, insurance, corporate
   const [insuranceInfo, setInsuranceInfo] = useState({ company: "", policyNum: "", approvalCode: "" });
+  const [insuranceAmount, setInsuranceAmount] = useState("");
   const [customServiceErrors, setCustomServiceErrors] = useState({ name: false, price: false });
   const [applyVat, setApplyVat] = useState(false);
   
@@ -104,6 +106,9 @@ const OrderCompletionModal = ({ isOpen, onClose, orderData }) => {
     if (isOpen) {
       setApplyVat(Boolean(orderData?.applyVat || (orderData?.vatAmount && orderData.vatAmount > 0)));
       setIsPaidAmountCustom(false);
+      setPayerType("personal");
+      setInsuranceAmount("");
+      setInsuranceInfo({ company: "", policyNum: "", approvalCode: "" });
     }
     if (isOpen && orderData?.clinicId) {
       // სერვისები
@@ -138,8 +143,7 @@ const OrderCompletionModal = ({ isOpen, onClose, orderData }) => {
   // 2. სერვისების მართვა
   const addService = (service) => {
     const newService = { ...service, uniqueId: Date.now() };
-    setSelectedServices([...selectedServices, newService]);
-    setPaidAmount((prev) => Number(prev) + Number(service.price));
+    setSelectedServices((prev) => [...prev, newService]);
   };
 
   const addCustomService = () => {
@@ -165,17 +169,7 @@ const OrderCompletionModal = ({ isOpen, onClose, orderData }) => {
   };
 
   const removeService = (uniqueId) => {
-    const serviceToRemove = selectedServices.find(
-      (s) => s.uniqueId === uniqueId,
-    );
-    if (!serviceToRemove) return;
-
-    setSelectedServices(
-      selectedServices.filter((s) => s.uniqueId !== uniqueId),
-    );
-    setPaidAmount((prev) =>
-      Math.max(0, Number(prev) - Number(serviceToRemove.price)),
-    );
+    setSelectedServices((prev) => prev.filter((s) => s.uniqueId !== uniqueId));
   };
 
   // მასალების მართვა
@@ -205,14 +199,27 @@ const OrderCompletionModal = ({ isOpen, onClose, orderData }) => {
   const subTotal = servicesTotal + materialsTotal;
 
   const vatAmount = applyVat ? subTotal * 0.18 : 0;
-  const totalAmount = subTotal + vatAmount;
+  const totalAmount = Number((subTotal + vatAmount).toFixed(2));
 
-  // Sync paidAmount with totalAmount when it changes (only if not manually customized)
+  const effectiveInsuranceAmount =
+    payerType === "insurance"
+      ? Math.min(totalAmount, Math.max(0, Number(insuranceAmount) || 0))
+      : 0;
+  const patientPayable = Math.max(
+    0,
+    Number((totalAmount - effectiveInsuranceAmount).toFixed(2)),
+  );
+  const currentPatientDebt = Math.max(
+    0,
+    Number((patientPayable - Math.max(0, Number(paidAmount) || 0)).toFixed(2)),
+  );
+
+  // Sync paidAmount with patientPayable when it changes (only if not manually customized)
   useEffect(() => {
     if (!isPaidAmountCustom) {
-      setPaidAmount(totalAmount);
+      setPaidAmount(patientPayable);
     }
-  }, [totalAmount, isPaidAmountCustom]);
+  }, [patientPayable, isPaidAmountCustom]);
 
   const handleDeleteOrder = async () => {
     if (
@@ -445,19 +452,27 @@ const OrderCompletionModal = ({ isOpen, onClose, orderData }) => {
       }
 
       // 3. ჯავშნის განახლება - ONLY RUNS IF EHR SUCCEEDS
-      const numericPaid = Number(paidAmount) || 0;
-      const debtAmount = Math.max(0, Number((totalAmount - numericPaid).toFixed(2)));
-      const paymentStatus = numericPaid >= totalAmount ? 'paid' : numericPaid > 0 ? 'partial' : 'unpaid';
+      const billing = calculateOrderBilling({
+        totalAmount,
+        payerType,
+        insuranceAmount: effectiveInsuranceAmount,
+        patientPaidAmount: paidAmount,
+      });
 
       const appointmentRef = doc(db, "appointments", orderData.id);
       await updateDoc(appointmentRef, {
         status: "completed_and_billed",
         billedServices: selectedServices,
         extraMaterials: selectedExtraMaterials,
-        price: totalAmount,
-        paidAmount: numericPaid,
-        debtAmount: debtAmount,
-        paymentStatus: paymentStatus,
+        price: billing.price,
+        paidAmount: billing.paidAmount,
+        patientPayable: billing.patientPayable,
+        patientPaidAmount: billing.patientPaidAmount,
+        debtAmount: billing.debtAmount,
+        insuranceAmount: billing.insuranceAmount,
+        insuranceReceivedAmount: billing.insuranceReceivedAmount,
+        insuranceStatus: billing.insuranceStatus,
+        paymentStatus: billing.paymentStatus,
         vatAmount: vatAmount,
         applyVat: applyVat,
         materialCost: totalMaterialCost,
@@ -516,12 +531,30 @@ const OrderCompletionModal = ({ isOpen, onClose, orderData }) => {
       }
 
       // LOG ACTIVITY
+      const logParts = [
+        `თანხა: ${billing.price.toFixed(2)}₾`,
+        `პაციენტმა გადაიხადა: ${billing.patientPaidAmount.toFixed(2)}₾`,
+      ];
+      if (billing.insuranceAmount > 0) {
+        logParts.push(`სადაზღვევო (მოლოდინში): ${billing.insuranceAmount.toFixed(2)}₾`);
+      }
+      if (billing.debtAmount > 0) {
+        logParts.push(`ვალი: ${billing.debtAmount.toFixed(2)}₾`);
+      }
       await logActivity(
         orderData.clinicId, 
         activeStaff || userData || { uid: auth.currentUser?.uid, fullName: 'Unknown', role: 'unknown' }, 
         'appointment_finalize', 
-        `დაიხურა ვიზიტი: ${orderData.patientName} (თანხა: ${totalAmount}₾, გადახდილი: ${numericPaid}₾${debtAmount > 0 ? `, ვალი: ${debtAmount}₾` : ''})`, 
-        { patientId: orderData.patientId, patientName: orderData.patientName, amount: totalAmount, paidAmount: numericPaid, debtAmount: debtAmount }
+        `დაიხურა ვიზიტი: ${orderData.patientName} (${logParts.join(', ')})`, 
+        {
+          patientId: orderData.patientId,
+          patientName: orderData.patientName,
+          amount: billing.price,
+          paidAmount: billing.paidAmount,
+          patientPaidAmount: billing.patientPaidAmount,
+          insuranceAmount: billing.insuranceAmount,
+          debtAmount: billing.debtAmount,
+        }
       );
 
       if (syncEHR) {
@@ -948,7 +981,13 @@ const OrderCompletionModal = ({ isOpen, onClose, orderData }) => {
                           key={p.id}
                           type="button"
                           disabled={isReadOnly}
-                          onClick={() => setPayerType(p.id)}
+                          onClick={() => {
+                            setPayerType(p.id);
+                            setIsPaidAmountCustom(false);
+                            if (p.id !== 'insurance') {
+                              setInsuranceAmount("");
+                            }
+                          }}
                           className={`py-3.5 px-2 rounded-2xl flex flex-col items-center gap-1.5 transition-all duration-200 border cursor-pointer ${
                             isSelected
                               ? 'bg-gradient-to-br from-brand-purple to-indigo-600 text-white border-brand-purple shadow-md shadow-brand-purple/40 ring-2 ring-brand-purple/40 scale-[1.02]'
@@ -965,10 +1004,12 @@ const OrderCompletionModal = ({ isOpen, onClose, orderData }) => {
                   {/* დაზღვევა */}
                   {payerType === 'insurance' && (
                     <div className="space-y-3 pt-3 border-t border-slate-200 dark:border-slate-700/80 animate-in slide-in-from-top-2">
-                      <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">დაზღვევის დეტალები:</label>
+                      <label className="text-[11px] font-extrabold uppercase tracking-wider text-blue-600 dark:text-blue-400 flex items-center gap-1.5">
+                        <ShieldCheck size={14} /> დაზღვევის დეტალები და დაფარვა:
+                      </label>
                       <input 
                         type="text" 
-                        placeholder="სადაზღვევო კომპანია" 
+                        placeholder="სადაზღვევო კომპანია (მაგ: GPI, იმედი L, ალდაგი)" 
                         disabled={isReadOnly}
                         value={insuranceInfo.company} 
                         onChange={e => setInsuranceInfo({...insuranceInfo, company: e.target.value})}
@@ -992,6 +1033,72 @@ const OrderCompletionModal = ({ isOpen, onClose, orderData }) => {
                           className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl py-3 px-4 outline-none text-xs font-bold text-slate-900 dark:text-white placeholder-slate-400 focus:border-brand-purple focus:ring-2 focus:ring-brand-purple/20 transition-all shadow-sm"
                         />
                       </div>
+
+                      {/* სადაზღვევოს დაფარვის თანხა / პროცენტი */}
+                      <div className="p-3.5 bg-blue-500/10 border border-blue-500/25 rounded-2xl space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[10px] font-black uppercase tracking-wider text-blue-700 dark:text-blue-300">
+                            სადაზღვევოს დაფარვა (₾):
+                          </label>
+                          <div className="flex items-center gap-1">
+                            {[50, 70, 80, 100].map((pct) => {
+                              const pctVal = Number(((totalAmount * pct) / 100).toFixed(2));
+                              const isActivePct = totalAmount > 0 && Math.abs(effectiveInsuranceAmount - pctVal) < 0.01;
+                              return (
+                                <button
+                                  key={pct}
+                                  type="button"
+                                  disabled={isReadOnly || totalAmount <= 0}
+                                  onClick={() => {
+                                    setInsuranceAmount(String(pctVal));
+                                    setIsPaidAmountCustom(false);
+                                  }}
+                                  className={`px-2 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer disabled:opacity-40 ${
+                                    isActivePct
+                                      ? 'bg-blue-600 text-white shadow-sm'
+                                      : 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 border border-blue-300 dark:border-blue-500/30 hover:bg-blue-500/20'
+                                  }`}
+                                >
+                                  {pct}%
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="relative">
+                          <ShieldCheck
+                            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-blue-600 dark:text-blue-400"
+                            size={16}
+                          />
+                          <input
+                            type="number"
+                            min="0"
+                            max={totalAmount}
+                            step="0.01"
+                            disabled={isReadOnly}
+                            placeholder="მაგ: 70"
+                            value={insuranceAmount}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              if (raw === "") {
+                                setInsuranceAmount("");
+                                setIsPaidAmountCustom(false);
+                                return;
+                              }
+                              const num = Math.max(0, Number(raw));
+                              setInsuranceAmount(num > totalAmount ? String(totalAmount) : raw);
+                              setIsPaidAmountCustom(false);
+                            }}
+                            className="w-full bg-white dark:bg-slate-900 border-2 border-blue-300 dark:border-blue-500/40 focus:border-blue-500 rounded-xl py-2.5 pl-10 pr-4 outline-none font-black text-base text-slate-900 dark:text-white transition-all"
+                          />
+                        </div>
+
+                        <div className="flex justify-between items-center text-[11px] font-bold pt-1 border-t border-blue-500/20">
+                          <span className="text-slate-600 dark:text-slate-300">პაციენტის თანაგადახდა:</span>
+                          <span className="font-black text-slate-900 dark:text-white">{patientPayable.toFixed(2)} ₾</span>
+                        </div>
+                      </div>
                     </div>
                   )}
 
@@ -999,18 +1106,18 @@ const OrderCompletionModal = ({ isOpen, onClose, orderData }) => {
                   <div className="space-y-2 pt-3 border-t border-slate-200 dark:border-slate-700/80">
                     <div className="flex justify-between items-center">
                       <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
-                        გადახდილი თანხა:
+                        {payerType === 'insurance' ? 'პაციენტის გადახდილი (თანაგადახდა):' : 'გადახდილი თანხა:'}
                       </label>
                       {isPaidAmountCustom && !isReadOnly && (
                         <button
                           type="button"
                           onClick={() => {
                             setIsPaidAmountCustom(false);
-                            setPaidAmount(totalAmount);
+                            setPaidAmount(patientPayable);
                           }}
                           className="text-[10px] font-black text-brand-purple hover:underline cursor-pointer"
                         >
-                          სრული თანხა ({totalAmount.toFixed(2)} ₾)
+                          {payerType === 'insurance' ? `თანაგადახდა (${patientPayable.toFixed(2)} ₾)` : `სრული თანხა (${totalAmount.toFixed(2)} ₾)`}
                         </button>
                       )}
                     </div>
@@ -1021,6 +1128,8 @@ const OrderCompletionModal = ({ isOpen, onClose, orderData }) => {
                       />
                       <input
                         type="number"
+                        min="0"
+                        step="0.01"
                         disabled={isReadOnly}
                         value={paidAmount}
                         onChange={(e) => {
@@ -1030,10 +1139,16 @@ const OrderCompletionModal = ({ isOpen, onClose, orderData }) => {
                         className="w-full bg-white dark:bg-slate-900 border-2 border-slate-300 dark:border-slate-700 focus:border-brand-purple focus:ring-2 focus:ring-brand-purple/30 rounded-2xl py-3.5 pl-11 pr-4 outline-none font-black text-xl text-slate-900 dark:text-white shadow-inner transition-all"
                       />
                     </div>
-                    {totalAmount > Number(paidAmount || 0) && (
-                      <div className="flex justify-between items-center text-xs font-bold text-red-500 mt-2 px-1">
-                        <span>დარჩენილი დავალიანება (ვალი):</span>
-                        <span className="font-black text-sm">{(totalAmount - Number(paidAmount || 0)).toFixed(2)} ₾</span>
+                    {payerType === 'insurance' && effectiveInsuranceAmount > 0 && (
+                      <div className="flex justify-between items-center text-xs font-bold text-blue-600 dark:text-blue-400 mt-2 px-1">
+                        <span>სადაზღვევოდან მისაღები (მოლოდინში):</span>
+                        <span className="font-black text-sm">{effectiveInsuranceAmount.toFixed(2)} ₾</span>
+                      </div>
+                    )}
+                    {currentPatientDebt > 0 && (
+                      <div className="flex justify-between items-center text-xs font-bold text-red-500 mt-1.5 px-1">
+                        <span>პაციენტის დავალიანება (ვალი):</span>
+                        <span className="font-black text-sm">{currentPatientDebt.toFixed(2)} ₾</span>
                       </div>
                     )}
                   </div>

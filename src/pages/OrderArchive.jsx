@@ -23,6 +23,7 @@ import {
 import { generateInvoice } from "../utils/generateInvoice";
 import { generateFinancialReport } from "../utils/generateFinancialReport";
 import OrderDetailsModal from "../components/Finance/OrderDetailsModal";
+import { getPendingInsuranceAmount } from "../utils/billingUtils";
 
 const OrderArchive = () => {
   const { userData, clinicData } = useAuth();
@@ -86,7 +87,11 @@ const OrderArchive = () => {
       const matchName = order.patientName?.toLowerCase().includes(searchTerm.toLowerCase());
       
       const matchMethod = filterMethod === "all" || (order.paymentMethod && order.paymentMethod === filterMethod);
-      const matchPayer = filterPayerType === "all" || (order.payerType && order.payerType === filterPayerType);
+      const matchPayer =
+        filterPayerType === "all" ||
+        (filterPayerType === "insurance_pending"
+          ? getPendingInsuranceAmount(order) > 0
+          : order.payerType && order.payerType === filterPayerType);
 
       let matchDate = true;
       if (dateFrom || dateTo) {
@@ -180,6 +185,7 @@ const OrderArchive = () => {
                     <option value="all">ყველა ტიპი</option>
                     <option value="personal">პერსონალური</option>
                     <option value="insurance">სადაზღვევო</option>
+                    <option value="insurance_pending">სადაზღვევო (მოლოდინში)</option>
                     <option value="corporate">კორპორატიული</option>
                   </select>
                 </div>
@@ -296,23 +302,40 @@ const OrderArchive = () => {
                             {order.finalizedAt ? new Date(order.finalizedAt).toLocaleDateString("ka-GE", { year: 'numeric', month: 'numeric', day: 'numeric' }) : "—"}
                           </td>
                           <td className="p-6">
-                            <div className="flex flex-col">
-                              <span className="font-black text-brand-purple">{order.price} ₾</span>
-                              {Number(order.debtAmount || 0) > 0 ? (
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedOrderDetails(order)}
-                                  className="text-[9px] font-black text-amber-600 bg-amber-500/10 hover:bg-amber-500 hover:text-white px-2 py-0.5 rounded-md mt-0.5 w-fit transition-all cursor-pointer flex items-center gap-1"
-                                  title="ვალის დაფარვა"
-                                >
-                                  ვალი: {Number(order.debtAmount).toFixed(2)} ₾ • დაფარვა
-                                </button>
-                              ) : (
-                                <span className="text-[9px] font-black text-emerald-600 bg-emerald-500/10 px-1.5 py-0.5 rounded-md mt-0.5 w-fit">
-                                  გადახდილია
-                                </span>
-                              )}
-                            </div>
+                            {(() => {
+                              const pendingIns = getPendingInsuranceAmount(order);
+                              const debt = Number(order.debtAmount || 0);
+                              return (
+                                <div className="flex flex-col gap-0.5">
+                                  <span className="font-black text-brand-purple">{Number(order.price || 0).toFixed(2)} ₾</span>
+                                  {pendingIns > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedOrderDetails(order)}
+                                      className="text-[9px] font-black text-blue-600 dark:text-blue-400 bg-blue-500/10 hover:bg-blue-600 hover:text-white px-2 py-0.5 rounded-md mt-0.5 w-fit transition-all cursor-pointer flex items-center gap-1"
+                                      title="სადაზღვევოს ჩარიცხვის დადასტურება"
+                                    >
+                                      დაზღვევა: {pendingIns.toFixed(2)} ₾ • ჩარიცხვა
+                                    </button>
+                                  )}
+                                  {debt > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedOrderDetails(order)}
+                                      className="text-[9px] font-black text-amber-600 bg-amber-500/10 hover:bg-amber-500 hover:text-white px-2 py-0.5 rounded-md mt-0.5 w-fit transition-all cursor-pointer flex items-center gap-1"
+                                      title="ვალის დაფარვა"
+                                    >
+                                      ვალი: {debt.toFixed(2)} ₾ • დაფარვა
+                                    </button>
+                                  )}
+                                  {debt === 0 && pendingIns === 0 && (
+                                    <span className="text-[9px] font-black text-emerald-600 bg-emerald-500/10 px-1.5 py-0.5 rounded-md mt-0.5 w-fit">
+                                      გადახდილია
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </td>
                           <td className="p-6 text-right whitespace-nowrap">
                              <div className="flex justify-end items-center gap-2">

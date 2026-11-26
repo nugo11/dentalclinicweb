@@ -6,6 +6,13 @@ export const generateInvoice = async (order, clinicData = {}, targetWindow = nul
     : (order.applyVat ? (Number(order.price || 0) * 0.18) : 0);
   const materialsAmount = order.extraMaterials?.reduce((sum, m) => sum + (Number(m.amount) * Number(m.pricePerUnit || 0)), 0) || 0;
   const servicesAmount = order.billedServices?.reduce((sum, s) => sum + Number(s.price || 0), 0) || Math.max(0, Number(order.price || 0) - materialsAmount - vatAmount);
+  const insuranceAmount = Number(order.insuranceAmount || 0);
+  const patientPayable = order.patientPayable !== undefined
+    ? Number(order.patientPayable)
+    : Math.max(0, Number(order.price || 0) - insuranceAmount);
+  const safeInsuranceCompany = escapeHtml(order.insuranceInfo?.company || order.insuranceInfo?.provider || "");
+  const safePolicyNum = escapeHtml(order.insuranceInfo?.policyNum || "");
+  const safeApprovalCode = escapeHtml(order.insuranceInfo?.approvalCode || "");
 
   const clinicDisplayName = clinicData?.clinicName || clinicData?.name || "AiDent";
   const safeClinicName = escapeHtml(clinicDisplayName);
@@ -96,6 +103,14 @@ export const generateInvoice = async (order, clinicData = {}, targetWindow = nul
               <div class="value">${safePersonalId}</div>
             </div>
             ` : ''}
+            ${order.payerType === 'insurance' && (safeInsuranceCompany || insuranceAmount > 0) ? `
+            <div>
+              <div class="label">სადაზღვევო კომპანია</div>
+              <div class="value">${safeInsuranceCompany || 'სადაზღვევო'}</div>
+              ${safePolicyNum ? `<div style="font-size: 12px; color: #64748b;">პოლისი: ${safePolicyNum}</div>` : ''}
+              ${safeApprovalCode ? `<div style="font-size: 12px; color: #64748b;">დასტურის კოდი: ${safeApprovalCode}</div>` : ''}
+            </div>
+            ` : ''}
           </div>
 
           <table>
@@ -158,9 +173,19 @@ export const generateInvoice = async (order, clinicData = {}, targetWindow = nul
                 <span class="total-value">${vatAmount > 0 ? `₾${vatAmount.toFixed(2)}` : '0.00 ₾ (გათავისუფლებული)'}</span>
               </div>
               <div class="total-row" style="margin-top: 20px;">
-                <span class="total-label">სულ გადასახდელი</span>
-                <span class="grand-total">₾${Number(order.price).toFixed(2)}</span>
+                <span class="total-label">სულ ღირებულება</span>
+                <span class="grand-total">₾${Number(order.price || 0).toFixed(2)}</span>
               </div>
+              ${insuranceAmount > 0 ? `
+              <div class="total-row" style="color: #60a5fa; margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.1);">
+                <span class="total-label" style="color: inherit; opacity: 0.9;">სადაზღვევოს დაფარვა</span>
+                <span class="total-value">-₾${insuranceAmount.toFixed(2)}</span>
+              </div>
+              <div class="total-row" style="color: #34d399; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.1);">
+                <span class="total-label" style="color: inherit; opacity: 0.9;">პაციენტის თანაგადახდა</span>
+                <span class="total-value" style="font-size: 18px; font-weight: 900;">₾${patientPayable.toFixed(2)}</span>
+              </div>
+              ` : ''}
             </div>
           </div>
 

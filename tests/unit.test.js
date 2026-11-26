@@ -23,6 +23,12 @@ import {
   parseAndValidatePatientExcel,
 } from "../src/utils/patientExcelUtils.js";
 import { createOtpChallenge, verifyOtpChallenge } from "../api/sms-otp.js";
+import {
+  calculateOrderBilling,
+  getPendingInsuranceAmount,
+  applyInsurancePayment,
+  applyDebtRepayment,
+} from "../src/utils/billingUtils.js";
 
 test("roleUtils normalizes variants and protects finance roles", () => {
   assert.equal(normalizeRole("ექიმი"), "doctor");
@@ -201,4 +207,71 @@ test("sms-otp HMAC challenge creates and verifies safely", () => {
     }),
     false
   );
+});
+
+test("billingUtils separates insurance coverage from patient debt and reconciles transfers", () => {
+  // 150 GEL total, 70 GEL insurance, 80 GEL paid by patient => 0 patient debt, 70 pending insurance
+  const insOrder = calculateOrderBilling({
+    totalAmount: 150,
+    payerType: "insurance",
+    insuranceAmount: 70,
+    patientPaidAmount: 80,
+  });
+  assert.equal(insOrder.price, 150);
+  assert.equal(insOrder.insuranceAmount, 70);
+  assert.equal(insOrder.patientPayable, 80);
+  assert.equal(insOrder.patientPaidAmount, 80);
+  assert.equal(insOrder.paidAmount, 80);
+  assert.equal(insOrder.debtAmount, 0);
+  assert.equal(insOrder.insuranceStatus, "pending");
+  assert.equal(insOrder.paymentStatus, "insurance_pending");
+  assert.equal(getPendingInsuranceAmount(insOrder), 70);
+
+  // Confirm insurance bank transfer of 70 GEL => paidAmount becomes 150, status 'paid'
+  const settled = applyInsurancePayment(insOrder, 70);
+  assert.equal(settled.insuranceReceivedAmount, 70);
+  assert.equal(settled.pendingInsurance, 0);
+  assert.equal(settled.insuranceStatus, "received");
+  assert.equal(settled.paidAmount, 150);
+  assert.equal(settled.paymentStatus, "paid");
+
+  // 150 GEL total, 70 GEL insurance, patient only paid 50 GEL => 30 GEL patient debt (NOT 100!)
+  const partialCopay = calculateOrderBilling({
+    totalAmount: 150,
+    payerType: "insurance",
+    insuranceAmount: 70,
+    patientPaidAmount: 50,
+  });
+  assert.equal(partialCopay.debtAmount, 30);
+  assert.equal(partialCopay.paymentStatus, "partial");
+
+  // Patient repays remaining 30 GEL co-pay => debt 0, insurance still pending 70 GEL
+  const afterDebtRepay = applyDebtRepayment(partialCopay, 30);
+  assert.equal(afterDebtRepay.debtAmount, 0);
+  assert.equal(afterDebtRepay.patientPaidAmount, 80);
+  assert.equal(afterDebtRepay.paidAmount, 80);
+  assert.equal(afterDebtRepay.paymentStatus, "insurance_pending");
+
+  // 100% insurance covered (150 GEL) => 0 patient payable, 0 debt, 150 pending insurance
+  const fullIns = calculateOrderBilling({
+    totalAmount: 150,
+    payerType: "insurance",
+    insuranceAmount: 150,
+    patientPaidAmount: 0,
+  });
+  assert.equal(fullIns.patientPayable, 0);
+  assert.equal(fullIns.debtAmount, 0);
+  assert.equal(fullIns.paidAmount, 0);
+  assert.equal(fullIns.insuranceStatus, "pending");
+
+  // Personal payer ignores insuranceAmount and tracks unpaid balance as debt
+  const personalOrder = calculateOrderBilling({
+    totalAmount: 150,
+    payerType: "personal",
+    insuranceAmount: 70,
+    patientPaidAmount: 100,
+  });
+  assert.equal(personalOrder.insuranceAmount, 0);
+  assert.equal(personalOrder.debtAmount, 50);
+  assert.equal(personalOrder.insuranceStatus, null);
 });

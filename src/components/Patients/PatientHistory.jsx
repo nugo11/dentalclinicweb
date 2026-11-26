@@ -205,10 +205,22 @@ const PatientHistory = ({ patientId }) => {
                                 <span className="text-[10px] font-black uppercase tracking-widest opacity-70">ჯამური ღირებულება</span>
                                 <span className="text-sm font-black">{selectedVisit.price} ₾</span>
                             </div>
+                            {Number(selectedVisit.insuranceAmount || 0) > 0 && (
+                                <div className="flex justify-between items-center mb-2">
+                                    <span className="text-[10px] font-black uppercase tracking-widest opacity-70">სადაზღვევოს დაფარვა</span>
+                                    <span className="text-sm font-black text-blue-300">
+                                        {Number(selectedVisit.insuranceAmount).toFixed(2)} ₾
+                                    </span>
+                                </div>
+                            )}
                             {selectedVisit.paidAmount !== undefined && (
                                 <div className="flex justify-between items-center mb-3">
-                                    <span className="text-[10px] font-black uppercase tracking-widest opacity-70">გადახდილი თანხა</span>
-                                    <span className="text-sm font-black text-emerald-400">{selectedVisit.paidAmount} ₾</span>
+                                    <span className="text-[10px] font-black uppercase tracking-widest opacity-70">
+                                        {Number(selectedVisit.insuranceAmount || 0) > 0 ? 'პაციენტის გადახდილი' : 'გადახდილი თანხა'}
+                                    </span>
+                                    <span className="text-sm font-black text-emerald-400">
+                                        {selectedVisit.patientPaidAmount !== undefined ? selectedVisit.patientPaidAmount : selectedVisit.paidAmount} ₾
+                                    </span>
                                 </div>
                             )}
                             {selectedVisit.paymentMethod && (
