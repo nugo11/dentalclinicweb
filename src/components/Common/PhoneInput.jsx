@@ -1,11 +1,17 @@
 import React, { useState } from "react";
 import { Phone, AlertCircle, CheckCircle2 } from "lucide-react";
-import { formatPhone, cleanPhone, validatePhone } from "../../utils/phoneFormatter";
+import {
+  formatPhone,
+  cleanPhone,
+  validatePhone,
+  validateForeignPhone,
+  sanitizeForeignPhoneInput,
+} from "../../utils/phoneFormatter";
 
 /**
- * Reusable Georgian Phone Input Component
- * Automatically detects Mobile (starts with 5, max 9 digits) vs City/Landline (starts with 0, max 10 digits).
- * Provides live formatting, character restriction, and modern inline error states.
+ * Reusable Phone Input Component
+ * Supports Georgian formatting/validation by default, and lifts format/length restrictions
+ * when `allowForeign` is enabled (e.g. for foreign citizens).
  */
 const PhoneInput = ({
   label = "ტელეფონი",
@@ -14,7 +20,9 @@ const PhoneInput = ({
   onBlur,
   error: externalError,
   required = false,
+  allowForeign = false,
   placeholder = "5XX XX XX XX ან 032 2 11 00 11",
+  foreignPlaceholder = "მაგ: +44 7700 900077",
   className = "",
   containerClassName = "",
   labelClassName = "",
@@ -24,17 +32,29 @@ const PhoneInput = ({
 }) => {
   const [touched, setTouched] = useState(false);
 
-  const cleanDigits = cleanPhone(value);
-  const formattedValue = formatPhone(value);
-  const internalError = validatePhone(value, required);
+  const cleanDigits = allowForeign
+    ? String(value || "").replace(/\D/g, "")
+    : cleanPhone(value);
+  const formattedValue = allowForeign ? (value || "") : formatPhone(value);
+  const internalError = allowForeign
+    ? validateForeignPhone(value, required)
+    : validatePhone(value, required);
   const displayError = externalError || (touched ? internalError : null);
 
-  const isMobile = cleanDigits.startsWith("5");
-  const isLandline = cleanDigits.startsWith("0");
+  const isMobile = !allowForeign && cleanDigits.startsWith("5");
+  const isLandline = !allowForeign && cleanDigits.startsWith("0");
   const isValid = !internalError && cleanDigits.length > 0;
 
   const handleChange = (e) => {
     const rawInput = e.target.value;
+    if (allowForeign) {
+      const sanitized = sanitizeForeignPhoneInput(rawInput);
+      const cleanedDigits = sanitized.replace(/\D/g, "");
+      if (onChange) {
+        onChange(sanitized, cleanedDigits);
+      }
+      return;
+    }
     const formatted = formatPhone(rawInput);
     const cleaned = cleanPhone(rawInput);
     if (onChange) {
@@ -66,14 +86,20 @@ const PhoneInput = ({
           <span>
             {label} {required && <span className="text-red-500">*</span>}
           </span>
-          {cleanDigits.length > 0 && (
+          {allowForeign ? (
             <span className="text-[9px] font-bold text-text-muted/80 lowercase italic mr-1">
-              {isMobile
-                ? `მობილური (${cleanDigits.length}/9)`
-                : isLandline
-                ? `ქალაქის (${cleanDigits.length}/${cleanDigits.startsWith("032") ? "10" : "10"})`
-                : "არასწორი"}
+              საერთაშორისო
             </span>
+          ) : (
+            cleanDigits.length > 0 && (
+              <span className="text-[9px] font-bold text-text-muted/80 lowercase italic mr-1">
+                {isMobile
+                  ? `მობილური (${cleanDigits.length}/9)`
+                  : isLandline
+                  ? `ქალაქის (${cleanDigits.length}/${cleanDigits.startsWith("032") ? "10" : "10"})`
+                  : "არასწორი"}
+              </span>
+            )
           )}
         </label>
       )}
@@ -98,10 +124,10 @@ const PhoneInput = ({
           value={formattedValue}
           onChange={handleChange}
           onBlur={handleBlur}
-          placeholder={placeholder}
+          placeholder={allowForeign ? foreignPlaceholder : placeholder}
           data-error={Boolean(displayError)}
           aria-invalid={Boolean(displayError)}
-          maxLength={15} // formatted phone with spaces: "032 2 11 00 11" is 14 chars
+          maxLength={allowForeign ? undefined : 15} // formatted Georgian phone with spaces: "032 2 11 00 11" is 14 chars
           className={inputStyle}
           autoComplete="tel"
         />

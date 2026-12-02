@@ -30,7 +30,7 @@ import { transliterateToGeorgian } from '../../utils/transliterateKa';
 import { useAuth } from '../../context/AuthContext';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { scrollToFirstError } from '../../utils/scrollHelper';
-import { formatPhone } from '../../utils/phoneFormatter';
+import { formatDisplayPhone } from '../../utils/phoneFormatter';
 import DentalChart from '../Patients/DentalChart/DentalChart';
 
 const EditAppointmentModal = ({ isOpen, onClose, appointmentData }) => {
@@ -322,7 +322,7 @@ const EditAppointmentModal = ({ isOpen, onClose, appointmentData }) => {
                       className="font-bold text-brand-purple hover:underline flex items-center gap-1 text-xs"
                       title="დარეკვა"
                     >
-                      <Phone size={11} /> {formatPhone(patientPhoneNum)}
+                      <Phone size={11} /> {formatDisplayPhone(patientPhoneNum, Boolean(patientDetails?.isForeignCitizen))}
                     </a>
                   )}
                   {patientAge !== null && (
@@ -614,7 +614,7 @@ const EditAppointmentModal = ({ isOpen, onClose, appointmentData }) => {
                       <span className="text-[9px] font-black uppercase tracking-widest text-text-muted block mb-1">ტელეფონი</span>
                       {patientDetails.phone ? (
                         <a href={`tel:${patientDetails.phone}`} className="text-xs font-black text-brand-purple hover:underline flex items-center gap-1">
-                          <Phone size={11} /> {formatPhone(patientDetails.phone)}
+                          <Phone size={11} /> {formatDisplayPhone(patientDetails.phone, Boolean(patientDetails?.isForeignCitizen))}
                         </a>
                       ) : (
                         <p className="text-xs font-black text-text-main">—</p>

@@ -33,7 +33,15 @@ import { useAuth } from "../context/AuthContext";
 import { transliterateToGeorgian } from "../utils/transliterateKa";
 import { logActivity } from "../utils/activityLogger";
 import useLockBodyScroll from "../hooks/useLockBodyScroll";
-import { formatPhone, cleanPhone, validatePhone } from "../utils/phoneFormatter";
+import {
+  formatPhone,
+  cleanPhone,
+  validatePhone,
+  validateForeignPhone,
+  cleanForeignPhone,
+  sanitizeForeignPhoneInput,
+  formatDisplayPhone,
+} from "../utils/phoneFormatter";
 
 const STATUS_LABELS_KA = {
   healthy: "ჯანმრთელი",
@@ -118,7 +126,9 @@ const PatientProfile = () => {
     }
 
     if (patientData?.phone) {
-      const phoneErr = validatePhone(patientData.phone, false);
+      const phoneErr = patientData.isForeignCitizen
+        ? validateForeignPhone(patientData.phone, false)
+        : validatePhone(patientData.phone, false);
       if (phoneErr) errors.phone = phoneErr;
     }
 
@@ -155,7 +165,11 @@ const PatientProfile = () => {
           : (patientData.personalId
               ? (patientData.isForeignCitizen ? patientData.personalId.trim() : patientData.personalId.replace(/\D/g, ''))
               : ""),
-        phone: isDoctor && originalPatientData ? (originalPatientData.phone || "") : (patientData.phone ? formatPhone(patientData.phone) : ""),
+        phone: isDoctor && originalPatientData
+          ? (originalPatientData.phone || "")
+          : (patientData.phone
+              ? (patientData.isForeignCitizen ? cleanForeignPhone(patientData.phone) : formatPhone(patientData.phone))
+              : ""),
         email: isDoctor && originalPatientData ? (originalPatientData.email || "") : (patientData.email || ""),
         actualRegion: isDoctor && originalPatientData ? (originalPatientData.actualRegion || "") : (patientData.actualRegion || ""),
         actualResidenceAddress: isDoctor && originalPatientData ? (originalPatientData.actualResidenceAddress || "") : (patientData.actualResidenceAddress || ""),
@@ -362,9 +376,12 @@ const PatientProfile = () => {
                               setPatientData(prev => ({
                                 ...prev,
                                 isForeignCitizen: checked,
-                                personalId: checked ? (prev.personalId || "") : (prev.personalId || "").replace(/\D/g, '').slice(0, 11)
+                                personalId: checked ? (prev.personalId || "") : (prev.personalId || "").replace(/\D/g, '').slice(0, 11),
+                                phone: checked ? (prev.phone || "") : formatPhone(prev.phone || "")
                               }));
-                              if (editErrors.personalId) setEditErrors(prev => ({...prev, personalId: undefined}));
+                              if (editErrors.personalId || editErrors.phone) {
+                                setEditErrors(prev => ({...prev, personalId: undefined, phone: undefined}));
+                              }
                             }}
                             className="w-3.5 h-3.5 rounded accent-brand-purple cursor-pointer"
                           />
@@ -462,6 +479,7 @@ const PatientProfile = () => {
                   value={patientData.phone}
                   editable={isEditing && !isDoctor}
                   type="phone"
+                  isForeignPhone={Boolean(patientData.isForeignCitizen)}
                   error={editErrors.phone}
                   onChange={(val) => {
                     setPatientData({ ...patientData, phone: val });
@@ -786,9 +804,10 @@ const InfoBlock = ({
   options = [],
   error = null,
   max = undefined,
+  isForeignPhone = false,
 }) => {
   const isPhone = type === "phone" || (label && label.toLowerCase().includes("ტელეფონ"));
-  const displayValue = isPhone && value ? formatPhone(value) : value;
+  const displayValue = isPhone && value ? formatDisplayPhone(value, isForeignPhone) : value;
 
   return (
     <div className={`bg-surface p-6 rounded-[28px] border transition-all shadow-sm group ${error ? "border-red-500/50 bg-red-500/[0.02]" : "border-border-main"}`}>
@@ -796,12 +815,18 @@ const InfoBlock = ({
         <label className={`text-[9px] font-black uppercase tracking-widest block italic ${error ? "text-red-500" : "text-text-muted"}`}>
           {label}
         </label>
-        {isPhone && editable && value && (
-          <span className="text-[9px] font-bold text-text-muted italic">
-            {cleanPhone(value).startsWith("5")
-              ? `მობილური (${cleanPhone(value).length}/9)`
-              : `ქალაქის (${cleanPhone(value).length}/10)`}
-          </span>
+        {isPhone && editable && (
+          isForeignPhone ? (
+            <span className="text-[9px] font-bold text-text-muted italic">
+              საერთაშორისო
+            </span>
+          ) : value ? (
+            <span className="text-[9px] font-bold text-text-muted italic">
+              {cleanPhone(value).startsWith("5")
+                ? `მობილური (${cleanPhone(value).length}/9)`
+                : `ქალაქის (${cleanPhone(value).length}/10)`}
+            </span>
+          ) : null
         )}
       </div>
       <div className="flex items-center gap-3">
@@ -825,10 +850,16 @@ const InfoBlock = ({
           ) : isPhone ? (
             <input
               type="tel"
-              maxLength={15}
-              placeholder="5XX XX XX XX ან 032 2 11 00 11"
-              value={formatPhone(value)}
-              onChange={(e) => onChange(formatPhone(e.target.value))}
+              maxLength={isForeignPhone ? undefined : 15}
+              placeholder={isForeignPhone ? "მაგ: +44 7700 900077" : "5XX XX XX XX ან 032 2 11 00 11"}
+              value={isForeignPhone ? (value || "") : formatPhone(value)}
+              onChange={(e) =>
+                onChange(
+                  isForeignPhone
+                    ? sanitizeForeignPhoneInput(e.target.value)
+                    : formatPhone(e.target.value)
+                )
+              }
               className={`w-full bg-surface-soft border-2 rounded-xl px-4 py-2 outline-none font-bold text-text-main text-sm ${error ? "border-red-500" : "border-transparent focus:border-brand-purple"}`}
             />
           ) : (

@@ -108,3 +108,72 @@ export const validatePhone = (val, isRequired = false) => {
 
   return null;
 };
+
+/**
+ * Sanitizes live input for foreign / international phone numbers:
+ * keeps digits, spaces, parentheses, hyphens, and a single leading '+'.
+ * Does not enforce Georgian length or prefix restrictions.
+ */
+export const sanitizeForeignPhoneInput = (val) => {
+  if (!val) return "";
+  const str = String(val);
+  const trimmedStart = str.trimStart();
+  const hasLeadingPlus = trimmedStart.startsWith("+");
+  const body = hasLeadingPlus ? trimmedStart.slice(1) : str;
+  const cleaned = body.replace(/[^\d\s\-()]/g, "");
+  return hasLeadingPlus ? `+${cleaned}` : cleaned;
+};
+
+/**
+ * Normalizes a foreign / international phone number for storage.
+ */
+export const cleanForeignPhone = (val) => {
+  if (!val) return "";
+  return sanitizeForeignPhoneInput(val)
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/^\+\s+/, "+");
+};
+
+/**
+ * Validates a foreign / international phone number without Georgian format or length caps.
+ */
+export const validateForeignPhone = (val, isRequired = false) => {
+  const trimmed = val ? String(val).trim() : "";
+
+  if (!trimmed) {
+    return isRequired ? "ტელეფონის ნომრის მითითება სავალდებულოა" : null;
+  }
+
+  if (/[^\d\s+\-()]/.test(trimmed)) {
+    return "ტელეფონის ნომერი შეიცავს დაუშვებელ სიმბოლოებს";
+  }
+
+  const digits = trimmed.replace(/\D/g, "");
+  if (digits.length < 5) {
+    return "ტელეფონის ნომერი უნდა შეიცავდეს მინიმუმ 5 ციფრს";
+  }
+
+  return null;
+};
+
+/**
+ * Formats a phone number for read-only display.
+ * Preserves international / foreign numbers as entered instead of truncating them to Georgian rules.
+ */
+export const formatDisplayPhone = (val, isForeign = false) => {
+  if (!val) return "";
+  const trimmed = String(val).trim();
+  if (!trimmed) return "";
+  if (isForeign) return trimmed;
+  if (trimmed.startsWith("+") && !trimmed.replace(/\D/g, "").startsWith("995")) {
+    return trimmed;
+  }
+  if (trimmed.startsWith("00") && !trimmed.replace(/\D/g, "").startsWith("00995")) {
+    return trimmed;
+  }
+  if (validatePhone(trimmed, true) !== null) {
+    return trimmed;
+  }
+  return formatPhone(trimmed);
+};

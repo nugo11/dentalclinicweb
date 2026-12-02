@@ -9,7 +9,15 @@ import {
 } from "../src/utils/roleUtils.js";
 import { escapeHtml, escapeXml, sanitizeUrl } from "../src/utils/sanitize.js";
 import { getLocalDateString, getLocalMonthString } from "../src/utils/dateUtils.js";
-import { cleanPhone, formatPhone, validatePhone } from "../src/utils/phoneFormatter.js";
+import {
+  cleanPhone,
+  formatPhone,
+  validatePhone,
+  cleanForeignPhone,
+  validateForeignPhone,
+  sanitizeForeignPhoneInput,
+  formatDisplayPhone,
+} from "../src/utils/phoneFormatter.js";
 import {
   normalizePlanId,
   getPlan,
@@ -59,12 +67,28 @@ test("dateUtils formats local date and month consistently", () => {
   assert.equal(getLocalMonthString(sample), "2026-05");
 });
 
-test("phoneFormatter cleans, formats and validates Georgian numbers", () => {
+test("phoneFormatter cleans, formats and validates Georgian and foreign numbers", () => {
   assert.equal(cleanPhone("+995 595-12-34-56"), "595123456");
   assert.equal(formatPhone("595123456"), "595 12 34 56");
   assert.equal(formatPhone("0322123456"), "032 2 12 34 56");
   assert.equal(validatePhone("595 12 34 56", true), null);
   assert.ok(validatePhone("12345", true));
+
+  // Foreign / international phone helpers
+  assert.equal(sanitizeForeignPhoneInput("+44 (7700) 900-077abc"), "+44 (7700) 900-077");
+  assert.equal(cleanForeignPhone("  +44   7700  900077 "), "+44 7700 900077");
+  assert.equal(validateForeignPhone("+44 7700 900077", true), null);
+  assert.equal(validateForeignPhone("+55 11 98765 4321", true), null);
+  assert.equal(validateForeignPhone("07700900077", true), null);
+  assert.ok(validateForeignPhone("", true));
+  assert.equal(validateForeignPhone("", false), null);
+  assert.ok(validateForeignPhone("1234", true));
+  assert.ok(validateForeignPhone("+44 abc 12345", true));
+
+  // Display helper preserves foreign numbers without truncating
+  assert.equal(formatDisplayPhone("595123456", false), "595 12 34 56");
+  assert.equal(formatDisplayPhone("+55 11 98765 4321", true), "+55 11 98765 4321");
+  assert.equal(formatDisplayPhone("+55 11 98765 4321", false), "+55 11 98765 4321");
 });
 
 test("plans enforces limits and normalizes legacy plan names", () => {
@@ -98,31 +122,65 @@ test("patientExcelUtils validates rows, skips sample row, and enforces all-or-no
   const headers = PATIENT_EXCEL_COLUMNS.map((c) => c.header);
   const validFile = await makeXlsxFile("patients.xlsx", [
     headers,
-    ["მაგ: გიორგი მაისურაძე", "595 12 34 56", "თბილისი", "ჭავჭავაძე 1", "01001012345", "1990-05-15", "g@a.ge", "მამრობითი", "O+", "", "", ""],
-    ["ნინო კაპანაძე", "599123456", "ბათუმი", "რუსთაველის 5", "01024056789", "15.05.1992", "Nino@Test.GE", "მდედრობითი", "A+", "პენიცილინი", "ასთმა", "შენიშვნა"],
-    ["John Smith", "598112233", "თბილისი", "პეკინის 10", "AB1234567", "1988-03-20", "john@test.com", "male", "O+", "", "", ""],
-    ["Maria Lopez", "597112233", "თბილისი", "ვაჟას 2", "123456789", "", "", "female", "", "", "", ""],
+    ["მაგ: გიორგი მაისურაძე", "595 12 34 56", "თბილისი", "ჭავჭავაძე 1", "01001012345", "არა", "1990-05-15", "g@a.ge", "მამრობითი", "O+", "", "", ""],
+    ["ნინო კაპანაძე", "599123456", "ბათუმი", "რუსთაველის 5", "01024056789", "", "15.05.1992", "Nino@Test.GE", "მდედრობითი", "A+", "პენიცილინი", "ასთმა", "შენიშვნა"],
+    ["John Smith", "+44 7700 900077", "თბილისი", "პეკინის 10", "AB1234567", "", "1988-03-20", "john@test.com", "male", "O+", "", "", ""],
+    ["Maria Lopez", "597112233", "თბილისი", "ვაჟას 2", "123456789", "", "", "", "female", "", "", "", ""],
+    ["Hans Mueller", "+49 170 1234567", "თბილისი", "აბაშიძის 8", "", "", "", "", "male", "", "", "", ""],
+    ["Lucas Silva", "07700 900077", "ბათუმი", "გორგილაძის 12", "", "დიახ", "", "", "male", "", "", "", ""],
+    ["Carlos Lima", "+55 11 98765 4321", "თბილისი", "მელიქიშვილის 4", "BR998877", "დიახ", "", "", "male", "", "", "", ""],
   ]);
 
   const validRes = await parseAndValidatePatientExcel(validFile, new Set(["11111111111"]));
   assert.equal(validRes.fileError, null);
+  assert.equal(validRes.errors.length, 0);
   assert.equal(validRes.skippedSampleRow, true);
-  assert.equal(validRes.validPatients.length, 3);
+  assert.equal(validRes.validPatients.length, 6);
   assert.equal(validRes.validPatients[0].phone, "599 12 34 56");
   assert.equal(validRes.validPatients[0].birthDate, "1992-05-15");
   assert.equal(validRes.validPatients[0].isForeignCitizen, false);
   assert.equal(validRes.validPatients[1].personalId, "AB1234567");
+  assert.equal(validRes.validPatients[1].phone, "+44 7700 900077");
   assert.equal(validRes.validPatients[1].isForeignCitizen, true);
   assert.equal(validRes.validPatients[2].personalId, "123456789");
+  assert.equal(validRes.validPatients[2].phone, "597 11 22 33");
   assert.equal(validRes.validPatients[2].isForeignCitizen, true);
+  assert.equal(validRes.validPatients[3].phone, "+49 170 1234567");
+  assert.equal(validRes.validPatients[3].isForeignCitizen, true);
+  assert.equal(validRes.validPatients[4].phone, "07700 900077");
+  assert.equal(validRes.validPatients[4].isForeignCitizen, true);
+  assert.equal(validRes.validPatients[5].phone, "+55 11 98765 4321");
+  assert.equal(validRes.validPatients[5].isForeignCitizen, true);
+
+  // Backward compatibility: older Excel files without explicit isForeignCitizen column
+  const legacyHeaders = [
+    "სახელი და გვარი *",
+    "ტელეფონი *",
+    "რეგიონი / ქალაქი *",
+    "ფაქტობრივი მისამართი *",
+    "პირადი / პასპორტის ნომერი",
+  ];
+  const legacyFile = await makeXlsxFile("legacy.xlsx", [
+    legacyHeaders,
+    ["Elena Petrova", "+380 50 123 4567", "თბილისი", "რუსთაველის 1", "UA123456"],
+  ]);
+  const legacyRes = await parseAndValidatePatientExcel(legacyFile);
+  assert.equal(legacyRes.fileError, null);
+  assert.equal(legacyRes.errors.length, 0);
+  assert.equal(legacyRes.validPatients.length, 1);
+  assert.equal(legacyRes.validPatients[0].phone, "+380 50 123 4567");
+  assert.equal(legacyRes.validPatients[0].isForeignCitizen, true);
 
   const invalidFile = await makeXlsxFile("invalid.xlsx", [
     headers,
-    ["ა", "123", "", "", "11111111111", "2099-01-01", "bad-email", "x", "Z+", "", "", ""],
+    ["ა", "123", "", "", "11111111111", "არა", "2099-01-01", "bad-email", "x", "Z+", "", "", ""],
+    ["გიორგი ტესტი", "+44 7700 900077", "თბილისი", "პეკინის 1", "AB123", "არა", "", "", "", "", "", "", ""],
   ]);
   const invalidRes = await parseAndValidatePatientExcel(invalidFile, new Set(["11111111111"]));
-  assert.ok(invalidRes.errors.length >= 6);
+  assert.ok(invalidRes.errors.length >= 8);
   assert.ok(invalidRes.errors.some((e) => e.message.includes("ბაზაში")));
+  assert.ok(invalidRes.errors.some((e) => e.rowNumber === 3 && e.field === "ტელეფონი"));
+  assert.ok(invalidRes.errors.some((e) => e.rowNumber === 3 && e.field === "პირადი / პასპორტის ნომერი"));
 });
 
 test("sms-otp HMAC challenge creates and verifies safely", () => {

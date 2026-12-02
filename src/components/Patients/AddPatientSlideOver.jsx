@@ -11,7 +11,12 @@ import FormInput from '../Common/FormInput';
 import PhoneInput from '../Common/PhoneInput';
 import { logActivity } from '../../utils/activityLogger';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
-import { validatePhone } from '../../utils/phoneFormatter';
+import {
+  validatePhone,
+  validateForeignPhone,
+  cleanForeignPhone,
+  formatPhone,
+} from '../../utils/phoneFormatter';
 import { scrollToFirstError } from '../../utils/scrollHelper';
 import { getLocalDateString } from '../../utils/dateUtils';
 
@@ -48,7 +53,9 @@ const AddPatientSlideOver = ({ isOpen, onClose, currentCount }) => {
       errors.fullName = "სრული სახელი და გვარი სავალდებულოა";
     }
     
-    const phoneError = validatePhone(formData.phone, true);
+    const phoneError = formData.isForeignCitizen
+      ? validateForeignPhone(formData.phone, true)
+      : validatePhone(formData.phone, true);
     if (phoneError) {
       errors.phone = phoneError;
     }
@@ -116,6 +123,9 @@ const AddPatientSlideOver = ({ isOpen, onClose, currentCount }) => {
       const newPatient = await addDoc(collection(db, "patients"), {
         ...formData,
         fullName: formData.fullName.trim(),
+        phone: formData.isForeignCitizen
+          ? cleanForeignPhone(formData.phone)
+          : formatPhone(formData.phone),
         personalId: normalizedPid,
         isForeignCitizen: Boolean(formData.isForeignCitizen),
         clinicId,
@@ -199,10 +209,11 @@ const AddPatientSlideOver = ({ isOpen, onClose, currentCount }) => {
                       setFormData(prev => ({
                         ...prev,
                         isForeignCitizen: checked,
-                        personalId: checked ? prev.personalId : prev.personalId.replace(/\D/g, '').slice(0, 11)
+                        personalId: checked ? prev.personalId : prev.personalId.replace(/\D/g, '').slice(0, 11),
+                        phone: checked ? prev.phone : formatPhone(prev.phone)
                       }));
-                      if (formErrors.personalId) {
-                        setFormErrors(prev => ({ ...prev, personalId: undefined }));
+                      if (formErrors.personalId || formErrors.phone) {
+                        setFormErrors(prev => ({ ...prev, personalId: undefined, phone: undefined }));
                       }
                     }}
                     className="mt-0.5 w-4 h-4 rounded accent-brand-purple cursor-pointer shrink-0"
@@ -212,7 +223,7 @@ const AddPatientSlideOver = ({ isOpen, onClose, currentCount }) => {
                       უცხო ქვეყნის მოქალაქე
                     </span>
                     <span className="text-[10px] font-bold text-text-muted block mt-0.5">
-                      მონიშნეთ პირადი / პასპორტის ნომრის 11-ნიშნა ლიმიტის მოსახსნელად
+                      მონიშნეთ პირადი / პასპორტის და ტელეფონის ნომრების შეზღუდვის მოსახსნელად
                     </span>
                   </div>
                 </label>
@@ -257,6 +268,7 @@ const AddPatientSlideOver = ({ isOpen, onClose, currentCount }) => {
                 <PhoneInput 
                   label="ტელეფონი" 
                   required 
+                  allowForeign={formData.isForeignCitizen}
                   value={formData.phone}
                   error={formErrors.phone}
                   onChange={(formatted) => {

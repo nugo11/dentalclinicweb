@@ -29,7 +29,14 @@ import { useAuth } from "../../context/AuthContext";
 import { transliterateToGeorgian, transliterateToLatin } from "../../utils/transliterateKa";
 import FormInput from "../Common/FormInput";
 import useLockBodyScroll from "../../hooks/useLockBodyScroll";
-import { formatPhone, cleanPhone, validatePhone } from "../../utils/phoneFormatter";
+import {
+  formatPhone,
+  cleanPhone,
+  validatePhone,
+  validateForeignPhone,
+  cleanForeignPhone,
+  sanitizeForeignPhoneInput,
+} from "../../utils/phoneFormatter";
 import { scrollToFirstError } from "../../utils/scrollHelper";
 import { normalizePlanId, canAddPatient } from "../../config/plans";
 import { logActivity } from "../../utils/activityLogger";
@@ -60,6 +67,7 @@ const AddAppointmentModal = ({ isOpen, onClose, selectedDate }) => {
     externalPatientName: "",
   });
   const [quickAddPhone, setQuickAddPhone] = useState("");
+  const [quickAddForeign, setQuickAddForeign] = useState(false);
   const [isQuickAdding, setIsQuickAdding] = useState(false);
 
   // ექიმების ჩამოტვირთვა
@@ -133,8 +141,10 @@ const AddAppointmentModal = ({ isOpen, onClose, selectedDate }) => {
   const handleQuickAdd = async () => {
     if (!searchTerm) return;
     
-    // ტელეფონის ვალიდაცია (მობილური 9 ციფრი, ქალაქის 10 ციფრი)
-    const phoneError = validatePhone(quickAddPhone, true);
+    // ტელეფონის ვალიდაცია (უცხო ქვეყნის მოქალაქეზე შეზღუდვა მოხსნილია)
+    const phoneError = quickAddForeign
+      ? validateForeignPhone(quickAddPhone, true)
+      : validatePhone(quickAddPhone, true);
     if (phoneError) {
       setFormErrors({ ...formErrors, quickAddPhone: phoneError });
       setToast({ show: true, message: phoneError });
@@ -142,7 +152,9 @@ const AddAppointmentModal = ({ isOpen, onClose, selectedDate }) => {
       return;
     }
 
-    const cleaned = cleanPhone(quickAddPhone);
+    const cleaned = quickAddForeign
+      ? cleanForeignPhone(quickAddPhone)
+      : cleanPhone(quickAddPhone);
 
     setLoading(true);
     try {
@@ -162,6 +174,7 @@ const AddAppointmentModal = ({ isOpen, onClose, selectedDate }) => {
       const docRef = await addDoc(collection(db, "patients"), {
         fullName: searchTerm,
         phone: cleaned,
+        isForeignCitizen: Boolean(quickAddForeign),
         clinicId,
         createdAt: serverTimestamp(),
         status: "active",
@@ -173,11 +186,12 @@ const AddAppointmentModal = ({ isOpen, onClose, selectedDate }) => {
         `დაემატა ახალი პაციენტი (სწრაფი დამატება): ${searchTerm}`,
         { patientId: docRef.id, fullName: searchTerm }
       );
-      setSelectedPatient({ id: docRef.id, fullName: searchTerm, phone: cleaned });
+      setSelectedPatient({ id: docRef.id, fullName: searchTerm, phone: cleaned, isForeignCitizen: Boolean(quickAddForeign) });
       setSearchTerm(searchTerm);
       setSearchResults([]);
       setIsQuickAdding(false);
       setQuickAddPhone("");
+      setQuickAddForeign(false);
     } catch (e) {
       console.error(e);
     }
@@ -528,25 +542,49 @@ const AddAppointmentModal = ({ isOpen, onClose, selectedDate }) => {
                     <div className="p-4 space-y-3 bg-surface-soft/50 rounded-xl animate-in fade-in zoom-in-95 duration-200">
                        <div className="flex items-center justify-between ml-2">
                          <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">შეიყვანეთ ტელეფონი</p>
-                         {quickAddPhone && (
+                         {quickAddForeign ? (
+                           <span className="text-[9px] font-bold text-text-muted">საერთაშორისო</span>
+                         ) : quickAddPhone ? (
                            <span className="text-[9px] font-bold text-text-muted">
                              {cleanPhone(quickAddPhone).startsWith("5") 
                                ? `მობილური (${cleanPhone(quickAddPhone).length}/9)` 
                                : `ქალაქის (${cleanPhone(quickAddPhone).length}/10)`}
                            </span>
-                         )}
+                         ) : null}
                        </div>
+                       <label className="flex items-center gap-2 ml-2 cursor-pointer select-none">
+                         <input
+                           type="checkbox"
+                           checked={quickAddForeign}
+                           onChange={(e) => {
+                             const checked = e.target.checked;
+                             setQuickAddForeign(checked);
+                             if (!checked) {
+                               setQuickAddPhone((prev) => formatPhone(prev));
+                             }
+                             if (formErrors.quickAddPhone) {
+                               setFormErrors((prev) => ({ ...prev, quickAddPhone: undefined }));
+                             }
+                           }}
+                           className="w-3.5 h-3.5 rounded accent-brand-purple cursor-pointer"
+                         />
+                         <span className="text-[10px] font-black text-text-muted">
+                           უცხო ქვეყნის მოქალაქე (ტელეფონის შეზღუდვის მოხსნა)
+                         </span>
+                       </label>
                        <div className="flex gap-2">
                           <div className="relative flex-1">
                             <Phone size={16} className={`absolute left-4 top-1/2 -translate-y-1/2 ${formErrors.quickAddPhone ? "text-red-500" : "text-text-muted"}`} />
                             <input 
                               type="tel" 
-                              maxLength={15}
-                              placeholder="5XX XX XX XX ან 032 2 11 00 11"
+                              maxLength={quickAddForeign ? undefined : 15}
+                              placeholder={quickAddForeign ? "მაგ: +44 7700 900077" : "5XX XX XX XX ან 032 2 11 00 11"}
                               value={quickAddPhone}
                               onChange={(e) => {
-                                const formatted = formatPhone(e.target.value);
-                                setQuickAddPhone(formatted);
+                                const nextVal = quickAddForeign
+                                  ? sanitizeForeignPhoneInput(e.target.value)
+                                  : formatPhone(e.target.value);
+                                setQuickAddPhone(nextVal);
                                 if (formErrors.quickAddPhone) {
                                   setFormErrors({ ...formErrors, quickAddPhone: undefined });
                                 }
@@ -562,7 +600,14 @@ const AddAppointmentModal = ({ isOpen, onClose, selectedDate }) => {
                           >
                             {loading ? <Loader2 className="animate-spin" size={16} /> : "შენახვა"}
                           </button>
-                          <button type="button" onClick={() => setIsQuickAdding(false)} className="p-3 text-text-muted hover:bg-red-500/10 hover:text-red-500 rounded-xl transition-all cursor-pointer">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsQuickAdding(false);
+                              setQuickAddForeign(false);
+                            }}
+                            className="p-3 text-text-muted hover:bg-red-500/10 hover:text-red-500 rounded-xl transition-all cursor-pointer"
+                          >
                              <X size={16} />
                           </button>
                        </div>

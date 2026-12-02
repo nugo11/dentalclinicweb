@@ -1,4 +1,9 @@
-import { validatePhone, formatPhone } from "./phoneFormatter.js";
+import {
+  validatePhone,
+  formatPhone,
+  validateForeignPhone,
+  cleanForeignPhone,
+} from "./phoneFormatter.js";
 
 export const PATIENT_SHEET_NAME = "პაციენტები";
 export const INSTRUCTIONS_SHEET_NAME = "ინსტრუქცია";
@@ -18,8 +23,9 @@ export const PATIENT_EXCEL_COLUMNS = [
     key: "phone",
     header: "ტელეფონი *",
     required: true,
-    width: 20,
-    formatDesc: "მობილური (5XX XX XX XX) ან ქალაქის (032 X XX XX XX)",
+    width: 24,
+    formatDesc:
+      "ქართული მობილური (5XX XX XX XX) ან ქალაქის (032 X XX XX XX); უცხო ქვეყნის მოქალაქისთვის — ნებისმიერი საერთაშორისო ნომერი (მაგ: +44 7700 900077)",
     example: "595 12 34 56",
   },
   {
@@ -44,8 +50,17 @@ export const PATIENT_EXCEL_COLUMNS = [
     required: false,
     width: 28,
     formatDesc:
-      "11-ნიშნა ციფრი (საქართველოს მოქალაქე) ან ნებისმიერი პასპორტის/დოკუმენტის ნომერი (ავტომატურად მოინიშნება უცხო ქვეყნის მოქალაქედ)",
+      "11-ნიშნა ციფრი (საქართველოს მოქალაქე) ან ნებისმიერი პასპორტის/დოკუმენტის ნომერი (ავტომატურად მოინიშნება უცხო ქვეყნის მოქალაქედ და მოიხსნება ტელეფონის შეზღუდვაც)",
     example: "01001012345",
+  },
+  {
+    key: "isForeignCitizen",
+    header: "უცხო ქვეყნის მოქალაქე (დიახ/არა)",
+    required: false,
+    width: 30,
+    formatDesc:
+      "დიახ / კი (იხსნება პირადი ნომრის და ტელეფონის შეზღუდვა) ან დატოვეთ ცარიელი — პასპორტის ნომრით ან საერთაშორისო ტელეფონით (+...) ავტომატურად ამოიცნობა",
+    example: "არა",
   },
   {
     key: "birthDate",
@@ -135,6 +150,14 @@ const HEADER_ALIASES = {
     "passport",
     "id",
   ],
+  isForeignCitizen: [
+    "უცხო ქვეყნის მოქალაქე",
+    "უცხოელი",
+    "მოქალაქეობა",
+    "isforeigncitizen",
+    "foreign citizen",
+    "foreign",
+  ],
   birthDate: ["დაბადების თარიღი", "დაბ. თარიღი", "birthdate", "birth date", "dob"],
   email: ["ელ-ფოსტა", "ელ.ფოსტა", "ელფოსტა", "ფოსტა", "email", "e-mail"],
   gender: ["სქესი", "gender", "sex"],
@@ -148,6 +171,28 @@ const HEADER_ALIASES = {
     "diseases",
   ],
   importantNote: ["მნიშვნელოვანი შენიშვნა", "შენიშვნა", "კომენტარი", "importantnote", "note", "notes"],
+};
+
+const FOREIGN_CITIZEN_MAP = {
+  "": null,
+  "დიახ": true,
+  "კი": true,
+  "უცხოელი": true,
+  "უცხო ქვეყნის მოქალაქე": true,
+  yes: true,
+  y: true,
+  true: true,
+  "1": true,
+  foreign: true,
+  "არა": false,
+  "საქართველო": false,
+  "საქართველოს მოქალაქე": false,
+  no: false,
+  n: false,
+  false: false,
+  "0": false,
+  local: false,
+  georgian: false,
 };
 
 const GENDER_MAP = {
@@ -296,12 +341,79 @@ const parseBirthDateValue = (raw) => {
   return { value: formatted, error: null };
 };
 
-const normalizePhoneCell = (raw) => {
+const isExactGeorgianPhone = (trimmed) => {
+  const rawDigits = trimmed.replace(/\D/g, "");
+  if (trimmed.startsWith("+")) {
+    if (!rawDigits.startsWith("995")) return false;
+    const local = rawDigits.slice(3);
+    return (
+      (local.startsWith("5") && local.length === 9) ||
+      (local.startsWith("0") && (local.length === 9 || local.length === 10)) ||
+      (local.startsWith("32") && local.length === 9)
+    );
+  }
+  if (trimmed.startsWith("00")) {
+    return false;
+  }
+  if (rawDigits.startsWith("995") && rawDigits.length >= 12 && rawDigits.length <= 13) {
+    const local = rawDigits.slice(3);
+    return (
+      (local.startsWith("5") && local.length === 9) ||
+      (local.startsWith("0") && (local.length === 9 || local.length === 10)) ||
+      (local.startsWith("32") && local.length === 9)
+    );
+  }
+  return (
+    (rawDigits.startsWith("5") && rawDigits.length === 9) ||
+    (rawDigits.startsWith("0") && (rawDigits.length === 9 || rawDigits.length === 10)) ||
+    (rawDigits.startsWith("32") && rawDigits.length === 9)
+  );
+};
+
+const isExplicitInternationalPhone = (trimmed) => {
+  const rawDigits = trimmed.replace(/\D/g, "");
+  return (
+    (trimmed.startsWith("+") && !rawDigits.startsWith("995")) ||
+    (trimmed.startsWith("00") && !rawDigits.startsWith("00995"))
+  );
+};
+
+const normalizePhoneCell = (raw, { isForeignCitizen = false, allowAutoForeign = true } = {}) => {
   const str = cellToString(raw);
-  if (!str) return { value: "", error: "ტელეფონის ნომერი სავალდებულოა" };
+  if (!str) return { value: "", error: "ტელეფონის ნომერი სავალდებულოა", detectedForeign: false };
 
   if (/[^\d\s+\-()]/.test(str)) {
-    return { value: "", error: "ტელეფონის ნომერი შეიცავს დაუშვებელ სიმბოლოებს" };
+    return {
+      value: "",
+      error: "ტელეფონის ნომერი შეიცავს დაუშვებელ სიმბოლოებს",
+      detectedForeign: false,
+    };
+  }
+
+  const explicitIntl = isExplicitInternationalPhone(str);
+
+  if (isForeignCitizen) {
+    if (!explicitIntl && isExactGeorgianPhone(str)) {
+      const rawDigits = str.replace(/\D/g, "");
+      const candidate = rawDigits.length === 9 && rawDigits.startsWith("32") ? `0${rawDigits}` : str;
+      const geoErr = validatePhone(candidate, true);
+      if (!geoErr) {
+        return { value: formatPhone(candidate), error: null, detectedForeign: false };
+      }
+    }
+    const foreignErr = validateForeignPhone(str, true);
+    if (foreignErr) {
+      return { value: "", error: foreignErr, detectedForeign: false };
+    }
+    return { value: cleanForeignPhone(str), error: null, detectedForeign: true };
+  }
+
+  if (allowAutoForeign && explicitIntl) {
+    const foreignErr = validateForeignPhone(str, true);
+    if (foreignErr) {
+      return { value: "", error: foreignErr, detectedForeign: false };
+    }
+    return { value: cleanForeignPhone(str), error: null, detectedForeign: true };
   }
 
   // Excel strips leading zero from Tbilisi landline numbers entered as numbers (e.g. 322110011 -> 0322110011)
@@ -310,10 +422,10 @@ const normalizePhoneCell = (raw) => {
 
   const err = validatePhone(candidate, true);
   if (err) {
-    return { value: "", error: err };
+    return { value: "", error: err, detectedForeign: false };
   }
 
-  return { value: formatPhone(candidate), error: null };
+  return { value: formatPhone(candidate), error: null, detectedForeign: false };
 };
 
 /**
@@ -543,48 +655,37 @@ export const parseAndValidatePatientExcel = async (file, existingPersonalIds = n
       });
     }
 
-    // 2. phone (required)
-    const phoneRes = normalizePhoneCell(getVal(cells, "phone"));
-    if (phoneRes.error) {
+    // 2. isForeignCitizen (optional explicit column; empty = auto-detect from personalId or international phone)
+    const rawForeign = cellToString(getVal(cells, "isForeignCitizen")).toLowerCase();
+    const explicitForeign = FOREIGN_CITIZEN_MAP[rawForeign];
+    if (explicitForeign === undefined) {
       rowErrors.push({
         rowNumber,
-        field: "ტელეფონი",
-        message: phoneRes.error,
+        field: "უცხო ქვეყნის მოქალაქე",
+        message: "მიუთითეთ 'დიახ' ან 'არა' (ან დატოვეთ ცარიელი ავტომატური ამოცნობისთვის)",
       });
     }
 
-    // 3. actualRegion (required)
-    const actualRegion = cellToString(getVal(cells, "actualRegion"));
-    if (!actualRegion) {
-      rowErrors.push({
-        rowNumber,
-        field: "რეგიონი / ქალაქი",
-        message: "რეგიონი / ქალაქი სავალდებულოა",
-      });
-    }
-
-    // 4. actualResidenceAddress (required)
-    const actualResidenceAddress = cellToString(getVal(cells, "actualResidenceAddress"));
-    if (!actualResidenceAddress) {
-      rowErrors.push({
-        rowNumber,
-        field: "ფაქტობრივი მისამართი",
-        message: "ფაქტობრივი მისამართი სავალდებულოა",
-      });
-    }
-
-    // 5. personalId (optional; 11 digits = Georgian citizen, any other ID/passport = auto foreign citizen)
+    // 3. personalId (optional; evaluated before phone so foreign passport also lifts phone restrictions)
     const rawPidOriginal = cellToString(getVal(cells, "personalId"));
     const compactPid = rawPidOriginal.replace(/\s+/g, "");
     let personalId = "";
-    let isForeignCitizen = false;
+    let isForeignCitizen = explicitForeign === true;
+    const strippedPidDashes = compactPid.replace(/-/g, "");
+    const isStandardGeorgianId = /^\d{11}$/.test(strippedPidDashes);
+    const pidSuggestsForeign = Boolean(compactPid) && !isStandardGeorgianId;
+
     if (compactPid) {
-      const strippedDashes = compactPid.replace(/-/g, "");
-      const isStandardGeorgianId = /^\d{11}$/.test(strippedDashes);
-      const finalPid = isStandardGeorgianId ? strippedDashes : rawPidOriginal.trim();
+      const finalPid = isStandardGeorgianId ? strippedPidDashes : rawPidOriginal.trim();
       const dedupeKey = finalPid.toLowerCase();
 
-      if (seenPersonalIds.has(dedupeKey)) {
+      if (explicitForeign === false && !isStandardGeorgianId) {
+        rowErrors.push({
+          rowNumber,
+          field: "პირადი / პასპორტის ნომერი",
+          message: "საქართველოს მოქალაქის პირადი ნომერი უნდა შედგებოდეს 11 ციფრისგან",
+        });
+      } else if (seenPersonalIds.has(dedupeKey)) {
         rowErrors.push({
           rowNumber,
           field: "პირადი / პასპორტის ნომერი",
@@ -598,9 +699,46 @@ export const parseAndValidatePatientExcel = async (file, existingPersonalIds = n
         });
       } else {
         personalId = finalPid;
-        isForeignCitizen = !isStandardGeorgianId;
+        if (explicitForeign !== false && !isStandardGeorgianId) {
+          isForeignCitizen = true;
+        }
         seenPersonalIds.set(dedupeKey, rowNumber);
       }
+    }
+
+    // 4. phone (required; Georgian format for Georgian citizens, unrestricted international format for foreign citizens)
+    const phoneRes = normalizePhoneCell(getVal(cells, "phone"), {
+      isForeignCitizen: isForeignCitizen || (explicitForeign !== false && pidSuggestsForeign),
+      allowAutoForeign: explicitForeign !== false,
+    });
+    if (phoneRes.error) {
+      rowErrors.push({
+        rowNumber,
+        field: "ტელეფონი",
+        message: phoneRes.error,
+      });
+    } else if (phoneRes.detectedForeign) {
+      isForeignCitizen = true;
+    }
+
+    // 5. actualRegion (required)
+    const actualRegion = cellToString(getVal(cells, "actualRegion"));
+    if (!actualRegion) {
+      rowErrors.push({
+        rowNumber,
+        field: "რეგიონი / ქალაქი",
+        message: "რეგიონი / ქალაქი სავალდებულოა",
+      });
+    }
+
+    // 6. actualResidenceAddress (required)
+    const actualResidenceAddress = cellToString(getVal(cells, "actualResidenceAddress"));
+    if (!actualResidenceAddress) {
+      rowErrors.push({
+        rowNumber,
+        field: "ფაქტობრივი მისამართი",
+        message: "ფაქტობრივი მისამართი სავალდებულოა",
+      });
     }
 
     // 6. birthDate (optional)
